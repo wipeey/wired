@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wired Logon</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="css/login.css" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+</head>
+<body>
+<div class="scanlines"></div>
+<div class="container">
+  <h2>wired</h2>
+  <div class="form-container">
+    <input id="user-input" class="login-input" placeholder="pseudo" />
+    <input id="room-input" class="login-input" placeholder="layer" />
+    <button id="join-btn" class="login-button">connexion</button>
+  </div>
+</div>
+<script>
+document.getElementById('join-btn').addEventListener('click', () => {
+const user = document.getElementById('user-input').value.trim();
+const room = document.getElementById('room-input').value.trim();
+if (!user || !room) {
+alert('Merci de remplir pseudo ET nom de salle.');
+return;
+ }
+// Passe user et room en query params vers chat.html
+const params = new URLSearchParams({ user, room });
+window.location.href = `chat.html?${params.toString()}`;
+ });
+</script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Chat Privé</title>
+  <link rel="stylesheet" href="css/chat.css">
+</head>
+<body>
+  <div id="chat-screen" class="container">
+    <div class="left-section">
+      <div class="sidebar">
+        <div class="sidebar-header">
+          <h3>Utilisateurs</h3>
+          <div class="user-count">
+            <span id="userCount">0</span> connecté(s)
+          </div>
+        </div>
+        <div class="user-list" id="userList"></div>
+      </div>
+    </div>
+    <div class="main-chat">
+      <div class="chat-header">
+        <h2># général</h2>
+      </div>
+      <div class="chat-messages" id="chatMessages">
+        <div class="message system">
+          <div class="message-header">système</div>
+          <div class="message-bubble">Salle de chat initialisée</div>
+        </div>
+      </div>
+      <div class="typing-indicator" id="typingIndicator"></div>
+      <div class="chat-input">
+        <input type="text" id="messageInput" class="message-input"
+               placeholder="Tapez votre message…" maxlength="200">
+        <button id="sendBtn" class="send-button">Envoyer</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="renderer.js"></script>
+</body>
+</html>
