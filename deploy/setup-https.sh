@@ -129,11 +129,11 @@ if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then
   ufw allow 80/tcp >/dev/null && ufw allow 443/tcp >/dev/null && echo "· ufw      80, 443 open"
 fi
 [[ -f /etc/caddy/Caddyfile && ! -f /etc/caddy/Caddyfile.before-wired ]] && cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-wired
+"$APP_DIR/deploy/sync-maintenance.sh"   # the maintenance page, and the proxy part the site imports
 if [[ $MODE == domain ]]; then
 cat > /etc/caddy/Caddyfile <<EOF
 $DOMAIN {
-	encode gzip
-	reverse_proxy 127.0.0.1:3000
+	import /etc/caddy/wired-proxy.caddy
 }
 EOF
 else
@@ -150,8 +150,7 @@ $DOMAIN {
 			profile shortlived
 		}
 	}
-	encode gzip
-	reverse_proxy 127.0.0.1:3000
+	import /etc/caddy/wired-proxy.caddy
 }
 EOF
 fi

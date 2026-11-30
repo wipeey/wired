@@ -40,7 +40,7 @@
   // the void: a column of machinery on the right, stacked under the sign
   function voidColumn(vw, vh) {
     const left = vw * VOID_PANELS + GAP, width = vw - EDGE - left;
-    let y = TOPBAR + 12 + SIGN_H + 16;
+    let y = (motdRect()?.bottom ?? topbarBottom() + 12) + 16;
     const zones = [];
     const add = (kind, h, l = left, w = width) => { if (y + h > vh - 16) return; zones.push({ kind, left: l, top: y, width: w, height: h }); };
     add('marquee', 34); y += 34 + 14;
@@ -52,17 +52,60 @@
     return zones;
   }
 
+  // the sign as it really is on screen (its height depends on the fonts: never assume it), or null when hidden
+  function motdRect() {
+    const sign = $('motd');
+    if (sign.dataset.empty === 'true' || sign.dataset.place !== 'ok') return null;
+    // position from what place() set (the sign may still be hidden by the boot sequence), height measured
+    const left = parseFloat(sign.style.left), top = parseFloat(sign.style.top), width = parseFloat(sign.style.width);
+    return { left, right: left + width, top, bottom: top + (sign.offsetHeight || SIGN_H) };
+  }
+
+  // machinery never sits under the sign: a zone it overlaps starts below it, or goes if too little is left
+  function clearOfMotd(zones) {
+    const m = motdRect();
+    if (!m) return zones;
+    return zones.flatMap(z => {
+      const hits = z.left < m.right && z.left + z.width > m.left && z.top < m.bottom + 12 && z.top + z.height > m.top;
+      if (!hits) return [z];
+      const top = m.bottom + 12, height = z.top + z.height - top;
+      return height >= 48 ? [{ ...z, top, height }] : [];
+    });
+  }
+
+  // the real bottom of the top bar (it wraps onto two lines in a narrow window: never assume its height)
+  const topbarBottom = () => document.querySelector('.topbar')?.getBoundingClientRect().bottom || TOPBAR;
+
+  // keep a zone inside the visible window, below the top bar (and above the taskbar): the picture is scaled
+  // to *cover* the window, so on a 16:10 or 4:3 screen its sides — and the zones near them — are cropped off.
+  // A text strip slides down whole, anything else gets trimmed; a zone left too small goes.
+  function inView(z, vw, vh, top0) {
+    const bar = document.querySelector('.taskbar, #taskbar')?.getBoundingClientRect();
+    const floor = (bar?.height ? bar.top : vh) - 8;
+    let left = Math.max(z.left, 8), right = Math.min(z.left + z.width, vw - 8);
+    let top = z.top, bottom = z.top + z.height;
+    if (top < top0) { if (z.kind === 'marquee') bottom += top0 - top; top = top0; }
+    bottom = Math.min(bottom, floor);
+    const minH = z.kind === 'marquee' ? 20 : 40;
+    if (right - left < 60 || bottom - top < minH) return null;
+    return { ...z, left, top, width: right - left, height: bottom - top };
+  }
+
   function placeMotd(scale, offX, offY) {
     if (innerWidth <= 760) return motd.place(null);
+    const top0 = topbarBottom() + 12;
     const zone = MOTD_ZONE[document.body.dataset.bg];
     if (!zone) {
       // void: the sign heads the machinery column
       const left = innerWidth * VOID_PANELS + GAP;
-      return motd.place({ left, top: TOPBAR + 12, width: innerWidth - EDGE - left });
+      return motd.place({ left, top: top0, width: innerWidth - EDGE - left });
     }
-    const left = offX + zone.x0 * IMG_W * scale;
-    const width = Math.min(560, (zone.x1 - zone.x0) * IMG_W * scale);
-    const top = Math.max(TOPBAR + 12, offY + zone.y * IMG_H * scale - SIGN_H / 2);
+    // its zone, cut to what the window shows of the picture
+    const left = Math.max(EDGE, offX + zone.x0 * IMG_W * scale);
+    const right = Math.min(innerWidth - EDGE, offX + zone.x1 * IMG_W * scale);
+    const width = Math.min(560, right - left);
+    if (width < 200) return motd.place(null); // too little room left: no sign rather than a squashed one
+    const top = Math.max(top0, offY + zone.y * IMG_H * scale - SIGN_H / 2);
     motd.place({ left, top, width });
   }
 
@@ -70,17 +113,13 @@
     const vw = innerWidth, vh = innerHeight;
     if (vw <= 760) return WDecor.layout([]);
     const spec = DECOR[document.body.dataset.bg];
-    if (!spec) return WDecor.layout(voidColumn(vw, vh));
-    WDecor.layout(spec.map(z => {
-      let left = offX + z.x0 * IMG_W * scale, top = offY + z.y0 * IMG_H * scale;
-      let width = (z.x1 - z.x0) * IMG_W * scale, height = (z.y1 - z.y0) * IMG_H * scale;
-      // never under the top bar: a text strip slides down whole, anything else gets trimmed
-      if (top < TOPBAR + 6) {
-        if (z.kind !== 'marquee') height -= TOPBAR + 6 - top;
-        top = TOPBAR + 6;
-      }
-      return { kind: z.kind, left, top, width, height };
-    }));
+    const top0 = topbarBottom() + 6;
+    const zones = spec
+      ? spec.map(z => ({ kind: z.kind,
+          left: offX + z.x0 * IMG_W * scale, top: offY + z.y0 * IMG_H * scale,
+          width: (z.x1 - z.x0) * IMG_W * scale, height: (z.y1 - z.y0) * IMG_H * scale }))
+      : voidColumn(vw, vh);
+    WDecor.layout(clearOfMotd(zones.map(z => inView(z, vw, vh, top0)).filter(Boolean)));
   }
 
   // stretch the panels up to her face, following the background's `cover` scaling
@@ -172,7 +211,42 @@
     if (last < text.length) out.push({ text: text.slice(last) });
     return out;
   }
-  const mentionsMe = text => segments(text).some(s => s.at === me.username);
+  // links (http and https only: anything else stays plain text), then @mentions in what's between them
+  const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+  const trimUrl = x => { x = x.replace(/[.,;:!?'"]+$/, ''); return x.endsWith(')') && !x.includes('(') ? x.slice(0, -1) : x; };
+  function safeHref(x) {
+    try { const u = new URL(x); return /^https?:$/.test(u.protocol) ? u.href : null; } catch { return null; }
+  }
+  function pieces(text) {
+    const out = [];
+    let last = 0;
+    for (const m of text.matchAll(URL_RE)) {
+      const url = trimUrl(m[0]);
+      const href = safeHref(url);
+      if (!href) continue;
+      if (m.index > last) out.push(...segments(text.slice(last, m.index)));
+      out.push({ text: url, href });
+      last = m.index + url.length;
+    }
+    if (last < text.length) out.push(...segments(text.slice(last)));
+    return out;
+  }
+  const mentionsMe = text => pieces(text).some(s => s.at === me.username);
+
+  // ── smileys: :ange: and friends (smileys.js), as their little pictures ──
+  const smileyImg = name => Object.assign(new Image(), { className: 'smiley', src: `/static/smileys/${SMILEYS[name]}`, alt: `:${name}:`, title: `:${name}:`, decoding: 'async' });
+  function smileyfy(text) {
+    const out = [];
+    let last = 0;
+    for (const m of text.matchAll(/:([a-z0-9]+):/g)) {
+      if (!Object.hasOwn(SMILEYS, m[1])) continue;
+      if (m.index > last) out.push(text.slice(last, m.index));
+      out.push(smileyImg(m[1]));
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
 
   function render(m, log) {
     const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
@@ -183,6 +257,18 @@
     time.textContent = `[${hhmmss(m.at)}] `;
     li.append(time);
     if (m.from === me.username || m.mine) li.classList.add('mine');
+    // what it answers: one grey line above it, a click away from the original
+    if (m.reply) {
+      const q = span('quote', '');
+      q.append('↳ ', span('quote-who', m.reply.from), ' ', ...smileyfy(m.reply.text));
+      q.title = 'go to the message it answers';
+      q.setAttribute('role', 'button');
+      q.tabIndex = 0;
+      const go = () => jumpTo(m.reply.id, log);
+      q.addEventListener('click', go);
+      q.addEventListener('keydown', e => e.key === 'Enter' && go());
+      li.prepend(q); // above the whole line, time included
+    }
     const who = m.anon ? span('who anon', 'Anonymous') : span('who' + (m.role === 'admin' ? ' admin' : ''),
       m.role === 'admin' ? `◈${m.from}` : m.from);
     if (m.anon) {
@@ -196,8 +282,20 @@
       who.addEventListener('keydown', e => e.key === 'Enter' && openProfile(m.from));
     }
     const body = span('text', '');
-    for (const seg of segments(m.text)) {
-      if (!seg.at) { body.append(seg.text); continue; }
+    let gap = false; // a link was left out: the space after it goes too, so no double space remains
+    for (const seg of pieces(m.text)) {
+      if (gap && !seg.href && !seg.at) seg.text = body.textContent.endsWith(' ') || !body.textContent ? seg.text.replace(/^ +/, '') : seg.text;
+      gap = false;
+      if (seg.href && seg.text === m.imgLink) { gap = true; continue; } // that link is the picture below: not shown twice
+      if (seg.href) {
+        // a new tab, and the page it opens gets no handle on this one nor where it came from
+        const a = Object.assign(document.createElement('a'), { className: 'link', href: seg.href, target: '_blank', rel: 'noopener noreferrer nofollow', title: seg.href });
+        a.dataset.url = seg.text;
+        a.textContent = seg.text.length > 80 ? `${seg.text.slice(0, 60)}…${seg.text.slice(-12)}` : seg.text;
+        body.append(a);
+        continue;
+      }
+      if (!seg.at) { body.append(...smileyfy(seg.text)); continue; }
       const at = span('at' + (seg.at === me.username ? ' me' : ''), seg.text);
       at.tabIndex = 0;
       at.setAttribute('role', 'button');
@@ -219,16 +317,19 @@
     } else {
       li.append(...lead, '<', who, ...real, '> ', body);
     }
-    // a picture: a thumbnail under the text, full size on click
-    if (m.img) {
-      const wrap = span('pic-wrap', '');
-      const src = `/uploads/${m.img}`;
-      const im = Object.assign(new Image(), { className: 'pic', src, alt: 'a picture', loading: 'lazy', decoding: 'async' });
-      im.addEventListener('click', () => openPic(src));
-      im.addEventListener('load', () => { if (nearBottom || m.from === me.username) log.scrollTop = log.scrollHeight; });
-      im.addEventListener('error', () => im.replaceWith(span('pic-gone', '[the picture has faded from the wired]')));
-      wrap.append(im);
-      li.append(wrap);
+    if (m.img) li.append(picture(m.img, log, nearBottom || m.from === me.username));
+    if (m.preview) li.append(previewCard(m.preview));
+    paintReactions(li, m.reactions);
+    // on hover: answer it, or react to it with a smiley
+    if (m.id) {
+      const acts = span('mact', '');
+      const rb = Object.assign(document.createElement('button'), { type: 'button', textContent: '↩', title: 'reply' });
+      rb.addEventListener('click', () => startReply(m, log));
+      const sb = Object.assign(document.createElement('button'), { type: 'button', title: 'react with a smiley' });
+      sb.append(smileyImg('hap'));
+      sb.addEventListener('click', () => picker.open({ react: m.id, who: m.anon ? 'Anonymous' : m.from }));
+      acts.append(rb, sb);
+      li.append(acts);
     }
     // sysops can take a public message back
     if (me.role === 'admin' && m.id && log === $('log')) {
@@ -246,8 +347,83 @@
     if (nearBottom || m.from === me.username) log.scrollTop = log.scrollHeight;
   }
 
+  // a picture: a thumbnail under the text, full size on click (an upload, or a link the server fetched)
+  function picture(id, log, stick) {
+    const wrap = span('pic-wrap', '');
+    const src = `/uploads/${encodeURIComponent(id)}`;
+    const im = Object.assign(new Image(), { className: 'pic', src, alt: 'a picture', loading: 'lazy', decoding: 'async' });
+    im.addEventListener('click', () => openPic(src));
+    im.addEventListener('load', () => { if (stick) log.scrollTop = log.scrollHeight; });
+    im.addEventListener('error', () => im.replaceWith(span('pic-gone', '[the picture has faded from the wired]')));
+    wrap.append(im);
+    return wrap;
+  }
+  // put something under a message's text: above its reactions, whatever comes later
+  function addBlock(li, node) {
+    const r = li.querySelector(':scope > .reacts');
+    r ? r.before(node) : li.querySelector(':scope > .mact, :scope > .del')?.before(node) ?? li.append(node);
+  }
+  // a link's card: its site, title, a line of description and its picture (all fetched by the server)
+  function previewCard(p) {
+    const a = Object.assign(document.createElement('a'), { className: 'preview', target: '_blank', rel: 'noopener noreferrer nofollow' });
+    const href = safeHref(p.url);
+    if (href) { a.href = href; a.title = href; }
+    if (p.img) a.append(Object.assign(new Image(), { className: 'pv-img', src: `/uploads/${encodeURIComponent(p.img)}`, alt: '', loading: 'lazy', decoding: 'async' }));
+    const txt = span('pv-txt', '');
+    txt.append(span('pv-site', p.site || ''), span('pv-title', p.title || ''));
+    if (p.desc) txt.append(span('pv-desc', p.desc));
+    a.append(txt);
+    return a;
+  }
+  // reactions: a row of smileys with how many, under the message; yours are lit, a click adds or takes back
+  function paintReactions(li, reactions) {
+    li.querySelector(':scope > .reacts')?.remove();
+    const list = Object.entries(reactions || {}).filter(([s, who]) => Object.hasOwn(SMILEYS, s) && who.length);
+    if (!list.length) return;
+    const row = span('reacts', '');
+    for (const [s, who] of list) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', className: 'react' + (who.includes(me.username) ? ' mine' : '') });
+      b.title = `:${s}: — ${who.join(', ')}`;
+      b.append(smileyImg(s), span('react-n', String(who.length)));
+      b.addEventListener('click', () => socket.emit('react', { id: li.dataset.id, s }));
+      row.append(b);
+    }
+    li.querySelector(':scope > .mact, :scope > .del')?.before(row) ?? li.append(row);
+  }
+  // bring a message into view and make it glow for a moment
+  function jumpTo(id, log) {
+    const target = (log || document).querySelector(`li[data-id="${CSS.escape(id)}"]`);
+    if (!target) return flashStatus('that message is no longer here');
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    target.classList.remove('flash');
+    void target.offsetWidth;
+    target.classList.add('flash');
+  }
+
   // ── conversations: the public channel, plus one view per direct message ──
   const PUBLIC = 'wired';
+  // "new" markers: a view gets one when something arrives while you aren't looking at it
+  const marked = new Set(); // views whose marker is already placed for this absence
+  let replyTo = null;       // the message being answered: { id, key }
+  const away = () => document.hidden || !document.hasFocus();
+  const looking = key => key === active && !away();
+  const back = () => { if (!away()) { marked.delete(active); stopBlink(); } };
+  document.addEventListener('visibilitychange', back);
+  addEventListener('focus', back);
+
+  // ── for you: a mention or a dm while you're elsewhere blinks the tab, and (with /notify) a system notice ──
+  let blink = 0;
+  function stopBlink() { if (blink) { clearInterval(blink); blink = 0; paintTabs(); } }
+  function callFor(title, body) {
+    if (!away()) return;
+    stopBlink();
+    let on = false;
+    blink = setInterval(() => { on = !on; document.title = on ? `✶ ${title}` : 'WIRED'; }, 900);
+    if (localStorage.getItem('wired.notify') === 'on' && 'Notification' in window && Notification.permission === 'granted') {
+      const n = new Notification(title, { body: [...body].slice(0, 140).join(''), icon: '/static/smileys/hap.gif', tag: 'wired' });
+      n.onclick = () => { focus(); n.close(); };
+    }
+  }
   const views = new Map([[PUBLIC, { ul: log, unread: 0, open: true }]]);
   let active = PUBLIC;
   const peerOf = key => key.slice(3); // 'dm:lain' → 'lain'
@@ -266,7 +442,9 @@
     return v;
   }
   function switchTo(key) {
+    if (active !== key) clearReply();
     active = key;
+    marked.delete(key);
     const v = view(key); // create it first, so the loop below can show it
     for (const [k, other] of views) other.ul.hidden = k !== key;
     v.unread = 0;
@@ -325,6 +503,13 @@
     const v = view(key);
     if (key !== PUBLIC) v.open = true;
     render(m, v.ul);
+    // the first message that arrives while you're not looking gets a "new" line above it
+    if (!quiet && m.from !== me.username && !looking(key) && !marked.has(key)) {
+      v.ul.querySelector(':scope > .unread-mark')?.remove();
+      const mark = Object.assign(document.createElement('li'), { className: 'unread-mark', textContent: 'new' });
+      v.ul.lastElementChild.before(mark);
+      marked.add(key);
+    }
     if (!quiet && key !== active && m.from !== me.username) v.unread++;
     if (key !== PUBLIC) paintSeen(peerOf(key));
     paintTabs();
@@ -436,6 +621,9 @@
             iconButton('phone', `call ${u.name}`, () => calls.placeCall(u.name)),
             iconButton('bell', `ping ${u.name}`, () => socket.emit('ping:send', u.name)),
           );
+          // in a jam they're not in yet: bring them along
+          const mj = window.__jam?.current();
+          if (mj && !mj.members.includes(u.name)) acts.append(iconButton('note', `invite ${u.name} to “${mj.name}”`, () => window.__jam.invite(u.name)));
         }
         acts.append(iconButton('envelope', `write to ${u.name}`, () => openDm(u.name)));
         li.append(acts);
@@ -566,6 +754,51 @@
   const status = $('status');
   socket.on('connect', () => (status.textContent = 'online'));
   socket.on('disconnect', () => (status.textContent = 'signal lost…'));
+
+  // ── maintenance: the server restarting (an update) fades the maintenance screen in, with corridors;
+  // it fades out once the connection is back. A blip shorter than 2.5 s shows nothing.
+  const maint = (() => {
+    const box = $('maint');
+    let music = null, shown = false, timer = 0, fader = 0;
+    const level = () => WVol.get() * 0.5;
+    function fade(to, ms, done) {
+      cancelAnimationFrame(fader);
+      const from = music.volume, t0 = performance.now();
+      (function step(t) {
+        const k = Math.min(1, (t - t0) / ms);
+        music.volume = Math.max(0, Math.min(1, from + (to - from) * k));
+        if (k < 1) fader = requestAnimationFrame(step); else done?.();
+      })(t0);
+    }
+    function show() {
+      clearTimeout(timer);
+      if (shown) return;
+      shown = true;
+      box.hidden = false;
+      box.classList.remove('off');
+      requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('on'))); // let it paint at 0 first
+      window.WAmbience?.duck?.(true);
+      music ||= Object.assign(new Audio('/_maintenance/corridors.mp3'), { loop: true });
+      music.volume = 0;
+      music.currentTime = 0;
+      music.play().then(() => fade(level(), 2500)).catch(() => {});
+    }
+    function hide() {
+      clearTimeout(timer);
+      if (!shown) return;
+      shown = false;
+      box.classList.add('off');
+      box.classList.remove('on');
+      if (music) fade(0, 1200, () => music.pause());
+      setTimeout(() => { if (!shown) box.hidden = true; }, 1300);
+      window.WAmbience?.duck?.(!!window.__jam?.current()?.current);
+    }
+    WVol.on(() => shown && music && fade(level(), 200));
+    return { show, hide, soon: () => { clearTimeout(timer); timer = setTimeout(show, 2500); } };
+  })();
+  socket.on('server:restarting', () => maint.show());
+  socket.on('disconnect', reason => { if (reason !== 'io client disconnect') maint.soon(); });
+  socket.on('connect', () => maint.hide());
   socket.on('connect_error', err => {
     if (err.message === 'unauthorized') location.href = '/login';
     if (err.message === 'banned') location.href = '/banned';
@@ -581,10 +814,42 @@
     clearTyper(key, m.from);
     deliver(key, m);
     WSfx.play(m.from === me.username ? 'sent' : 'received');
+    if (m.from !== me.username) callFor(`${m.from} wrote to you`, m.text || '[picture]');
     if (key === active) markRead();
   });
   socket.on('dm:reads', list => { for (const { by, at } of list) { readBy.set(by, at); paintSeen(by); } });
   socket.on('dm:read', ({ by, at }) => { readBy.set(by, at); paintSeen(by); });
+  // a link in a message turned out to be a picture: it appears under that message, wherever it is
+  socket.on('msg:extra', ({ id, img, link, preview } = {}) => {
+    if (typeof id !== 'string') return;
+    for (const li of document.querySelectorAll(`.log li[data-id="${CSS.escape(id)}"]`)) {
+      const log = li.parentElement;
+      const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+      if (preview && typeof preview === 'object' && !li.querySelector('.preview')) {
+        addBlock(li, previewCard(preview));
+        if (stick) log.scrollTop = log.scrollHeight;
+      }
+      if (typeof img !== 'string' || li.querySelector('.pic-wrap')) continue;
+      // the link that turned out to be this picture goes (the picture opens in full on click)
+      li.querySelectorAll('a.link').forEach(a => {
+        if (a.dataset.url !== link) return;
+        const next = a.nextSibling, prev = a.previousSibling;
+        if (next?.nodeType === 3 && (!prev || (prev.nodeType === 3 && prev.data.endsWith(' ')))) next.data = next.data.replace(/^ +/, '');
+        a.remove();
+      });
+      const pic = picture(img, log, stick);
+      const pv = li.querySelector(':scope > .preview');
+      pv ? pv.before(pic) : addBlock(li, pic);
+    }
+  });
+  socket.on('reactions', ({ id, reactions } = {}) => {
+    if (typeof id !== 'string') return;
+    document.querySelectorAll(`.log li[data-id="${CSS.escape(id)}"]`).forEach(li => paintReactions(li, reactions));
+  });
+  socket.on('chat:nuked', ({ by } = {}) => {
+    log.replaceChildren(Object.assign(document.createElement('li'), { className: 'system', textContent: `— the wired was wiped clean by ${by} —` }));
+    if (replyTo?.key === PUBLIC) clearReply();
+  });
   socket.on('message:deleted', id => log.querySelector(`li[data-id="${CSS.escape(id)}"]`)?.remove());
   socket.on('typing', ({ from, where }) => {
     const key = where === 'wired' ? PUBLIC : `dm:${from}`;
@@ -600,12 +865,12 @@
     clearTyper(PUBLIC, m.from);
     deliver(PUBLIC, m);
     if (m.from === me.username) WSfx.play('sent');
-    else if (mentionsMe(m.text)) { WSfx.play('ping'); nudge(); }
+    else if (mentionsMe(m.text)) { WSfx.play('ping'); nudge(); callFor(`${m.anon ? 'someone' : m.from} mentioned you`, m.text); }
     else WSfx.play('received');
   });
   socket.on('online', onOnline);
   socket.on('banned', () => (location.href = '/banned'));
-  socket.on('motd', m => motd.set(m.text));
+  socket.on('motd', m => { motd.set(m.text); fitStage(); }); // the sign appearing or going moves the machinery
   socket.on('poll', renderPoll);
   socket.on('poll:error', m => flashStatus(m));
   socket.on('ping:received', ({ from }) => {
@@ -648,8 +913,9 @@
       const input = $('msg');
       const caption = input.value.startsWith('/') ? '' : input.value.trim();
       if (caption) input.value = '';
-      if (active === PUBLIC) socket.emit('message', { text: caption, img: d.id });
-      else socket.emit('dm:send', { to: peerOf(active), text: caption, img: d.id });
+      const reply = takeReply();
+      if (active === PUBLIC) socket.emit('message', { text: caption, img: d.id, reply });
+      else socket.emit('dm:send', { to: peerOf(active), text: caption, img: d.id, reply });
       flashStatus('picture sent');
     } catch (e) {
       flashStatus(e.message === 'gif too heavy' ? 'that gif is too heavy (4 MB max)' : e.message === 'picture too heavy' ? 'that picture is too heavy' : 'that file could not be read');
@@ -672,6 +938,80 @@
     e.preventDefault();
     sendPicture(file);
   });
+  // ── the smiley box: ☺ in the message bar. A click puts one in (and closes); shift+click keeps it open for more.
+  // Opened from a message's ☺, it reacts to that message instead.
+  const picker = (() => {
+    const box = $('smileys');
+    let mode = null; // { react: id, who } or null (= insert into the message box)
+    const head = span('sm-head', '');
+    const grid = document.createElement('div');
+    grid.className = 'sm-grid';
+    for (const name of Object.keys(SMILEYS)) {
+      const b = Object.assign(document.createElement('button'), { type: 'button', title: `:${name}:` });
+      b.append(smileyImg(name));
+      b.addEventListener('click', e => {
+        if (mode?.react) socket.emit('react', { id: mode.react, s: name });
+        else insert(`:${name}:`);
+        if (!e.shiftKey) close();
+      });
+      grid.append(b);
+    }
+    box.append(head, grid);
+    function insert(code) {
+      const input = $('msg');
+      const a = input.selectionStart ?? input.value.length, b = input.selectionEnd ?? a;
+      const before = input.value.slice(0, a), after = input.value.slice(b);
+      const add = (before && !/\s$/.test(before) ? ' ' : '') + code + (after.startsWith(' ') ? '' : ' ');
+      if ([...(before + add + after)].length > +input.maxLength) return flashStatus('the message is full');
+      input.value = before + add + after;
+      const at = before.length + add.length;
+      input.focus();
+      input.setSelectionRange(at, at);
+    }
+    // every smiley visible at once, no scrollbar, and never past the chat panel: on each open (and resize),
+    // the most columns that fit its width (12 at most), and cells only as small as its height demands
+    function fit() {
+      const panel = box.closest('.panel').getBoundingClientRect();
+      const bar = $('send').getBoundingClientRect();
+      const n = grid.children.length, GAP = 2, PAD = 18, HEAD = head.offsetHeight + 6;
+      const roomW = panel.width - 16, roomH = bar.top - panel.top - 44; // keep the panel's header in sight
+      let pick = null;
+      for (let cell = 34; cell >= 20 && !pick; cell -= 2) {
+        const cols = Math.min(12, n, Math.floor((roomW - PAD + GAP) / (cell + GAP)));
+        if (cols < 4) continue;
+        const rows = Math.ceil(n / cols);
+        if (rows * (cell + GAP) - GAP + HEAD + PAD <= roomH) pick = { cell, cols };
+      }
+      pick ||= { cell: 20, cols: Math.max(4, Math.min(12, Math.floor((roomW - PAD + GAP) / 22))) };
+      box.style.setProperty('--cell', `${pick.cell}px`);
+      grid.style.gridTemplateColumns = `repeat(${pick.cols}, var(--cell))`;
+    }
+    addEventListener('resize', () => !box.hidden && fit());
+    function open(m = null) {
+      mode = m;
+      head.textContent = m?.react ? `react to ${m.who} · shift+click for several` : 'smileys · shift+click for several';
+      box.hidden = false;
+      fit();
+      $('smileBtn').setAttribute('aria-expanded', 'true');
+    }
+    function close() {
+      box.hidden = true;
+      mode = null;
+      $('smileBtn').setAttribute('aria-expanded', 'false');
+    }
+    $('smileBtn').addEventListener('click', () => (box.hidden || mode ? open() : close()));
+    addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) close(); });
+    addEventListener('pointerdown', e => { if (!box.hidden && !box.contains(e.target) && !e.target.closest('#smileBtn, .mact')) close(); });
+    return { open, close };
+  })();
+
+  // a click anywhere in the chat panel puts you back on the prompt — but never one meant for something
+  // (a link, a name, a button, a picture) and never one that just ended a text selection
+  document.querySelector('.stage > .panel').addEventListener('click', e => {
+    if (e.target.closest('a, button, input, textarea, select, label, img, [role="button"], [role="tab"], [tabindex], #mention')) return;
+    if (getSelection()?.toString()) return;
+    $('msg').focus({ preventScroll: true });
+  });
   const sendBox = $('send');
   sendBox.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); sendBox.classList.add('drop'); } });
   sendBox.addEventListener('dragleave', () => sendBox.classList.remove('drop'));
@@ -684,9 +1024,32 @@
   });
 
   function say(text, me = false) {
-    if (active === PUBLIC) socket.emit('message', { text, me });
-    else socket.emit('dm:send', { to: peerOf(active), text, me });
+    const reply = takeReply();
+    if (active === PUBLIC) socket.emit('message', { text, me, reply });
+    else socket.emit('dm:send', { to: peerOf(active), text, me, reply });
   }
+
+  // ── replies: ↩ on a message puts it above the message box until you send (or esc) ──
+  function startReply(m, ul) {
+    const key = [...views].find(([, v]) => v.ul === ul)?.[0] ?? PUBLIC;
+    if (key !== active) switchTo(key);
+    replyTo = { id: m.id, key };
+    const bar = $('replyBar');
+    bar.replaceChildren(span('rb-lead', '↳ replying to '), span('quote-who', m.anon ? 'Anonymous' : m.from), ' ',
+      span('rb-text', [...(m.text || (m.img ? '[picture]' : ''))].slice(0, 80).join('')));
+    const x = Object.assign(document.createElement('button'), { type: 'button', className: 'rb-x', textContent: '×', title: 'cancel the reply' });
+    x.addEventListener('click', clearReply);
+    bar.append(x);
+    bar.hidden = false;
+    $('msg').focus();
+  }
+  function clearReply() { replyTo = null; $('replyBar').hidden = true; }
+  function takeReply() {
+    const id = replyTo && replyTo.key === active ? replyTo.id : undefined;
+    clearReply();
+    return id;
+  }
+  $('msg').addEventListener('keydown', e => { if (e.key === 'Escape' && replyTo) clearReply(); });
 
   // irc-style commands
   const COMMANDS = {
@@ -699,12 +1062,25 @@
       if (!names.length) return flashStatus('usage: /call <name> [name…]');
       names.forEach(n => calls.placeCall(n));
     } },
+    invite: { args: '<name> [name…]', help: 'invite people into the jam you\'re in', run: a => {
+      if (!window.__jam?.current()) return flashStatus('join or start a jam first');
+      const names = a.split(/[\s,]+/).map(n => findName(n.replace(/^@/, ''))).filter(n => n && n !== me.username);
+      if (!names.length) return flashStatus('usage: /invite <name> [name…]');
+      names.forEach(n => window.__jam.invite(n));
+      flashStatus(`invited ${names.join(', ')}`);
+    } },
+    find: { args: '<text>', help: 'search this conversation (what is loaded on your screen)', run: a => (a ? find(a) : flashStatus('/find what?')) },
+    notify: { help: 'system notifications when you are mentioned or written to while away (on / off)', run: () => toggleNotify() },
+    nuke: { help: 'wipe the whole public conversation, for everyone (dms stay)', sysop: true, run: () => {
+      if (me.role !== 'admin') return flashStatus('only sysops can nuke the wired');
+      if (confirm('wipe the whole public conversation, for everyone? this cannot be undone.')) socket.emit('chat:nuke');
+    } },
     clear: { help: 'clear this conversation on your screen only', run: () => view(active).ul.replaceChildren() },
     password: { help: 'change your password', run: () => openPassword() },
     ano: { args: '<message>', help: 'say something as Anonymous (the sysops still know who)', run: a => {
       if (!a) return flashStatus('/ano what?');
       if (active !== PUBLIC) return flashStatus('/ano only speaks in the public chat');
-      socket.emit('message', { text: a, anon: true });
+      socket.emit('message', { text: a, anon: true, reply: takeReply() });
     } },
     poll: { args: '[question | answer | answer…]', help: 'open a poll under the people list — alone, it opens a form', sysop: true, run: a => {
       if (me.role !== 'admin') return flashStatus('only sysops can open a poll');
@@ -716,6 +1092,47 @@
     voice: { help: 'the voice changer: sound like an alien, a demon, a robot… in your calls', run: () => WVoice.open() },
     help: { help: 'this list', run: () => openHelp() },
   };
+  // /find: every loaded line of this conversation that contains the text, in a window; a click jumps to it
+  function find(q) {
+    const ul = view(active).ul;
+    const needle = q.toLowerCase();
+    ul.querySelectorAll('li.found').forEach(li => li.classList.remove('found'));
+    const textOf = li => [li.querySelector('.who')?.textContent || '', li.querySelector(':scope > .text')?.textContent || '',
+      ...[...li.querySelectorAll(':scope > .text img.smiley')].map(i => i.alt), li.querySelector('.pv-title')?.textContent || ''].join(' ');
+    const hits = [...ul.querySelectorAll(':scope > li[data-id]')].filter(li => textOf(li).toLowerCase().includes(needle));
+    hits.forEach(li => li.classList.add('found'));
+    const body = document.createElement('div');
+    body.className = 'find';
+    body.append(span('whisper', hits.length ? `${hits.length} line${hits.length > 1 ? 's' : ''} with “${q}”` : `nothing with “${q}” in what is loaded`));
+    const list = document.createElement('ol');
+    list.className = 'find-list';
+    for (const li of hits.reverse()) {
+      const row = document.createElement('li');
+      row.tabIndex = 0;
+      row.setAttribute('role', 'button');
+      row.append(span('find-t', li.querySelector('time')?.textContent.trim() || ''), ' ',
+        span('find-who', li.querySelector('.who')?.textContent || ''), ' ', span('find-x', li.querySelector(':scope > .text')?.textContent.slice(0, 120) || '[picture]'));
+      const go = () => jumpTo(li.dataset.id, ul);
+      row.addEventListener('click', go);
+      row.addEventListener('keydown', e => e.key === 'Enter' && go());
+      list.append(row);
+    }
+    body.append(list);
+    WWin.open({ id: 'find', title: `find — ${q}`, body, width: 460,
+      buttons: [{ label: 'OK', primary: true, fn: w => { ul.querySelectorAll('li.found').forEach(li => li.classList.remove('found')); w.close(); } }] });
+  }
+  async function toggleNotify() {
+    if (localStorage.getItem('wired.notify') === 'on') {
+      localStorage.setItem('wired.notify', 'off');
+      return flashStatus('notifications off');
+    }
+    if (!('Notification' in window)) return flashStatus('this browser has no notifications');
+    const p = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+    if (p !== 'granted') return flashStatus('notifications are blocked in this browser\'s settings');
+    localStorage.setItem('wired.notify', 'on');
+    flashStatus('notifications on: mentions and dms, while you are away');
+  }
+
   function whisper(a) {
     const m = a.match(/^@?(\S+)\s+([\s\S]+)$/);
     const to = m && findName(m[1]);

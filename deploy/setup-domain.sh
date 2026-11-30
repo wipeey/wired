@@ -95,6 +95,7 @@ fi
 # 2. Caddy: the domain serves the chat, the bare IP redirects to it
 [[ -f /etc/caddy/Caddyfile && ! -f /etc/caddy/Caddyfile.before-wired ]] && cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-wired
 cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.bak 2>/dev/null || true
+"$(dirname "$0")/sync-maintenance.sh"   # the maintenance page, and the proxy part the site imports
 cat > /etc/caddy/Caddyfile <<EOF
 {
 	# browsers send no SNI to a bare IP: tell Caddy which certificate to present then
@@ -102,8 +103,7 @@ cat > /etc/caddy/Caddyfile <<EOF
 }
 
 $DOMAIN {
-	encode gzip
-	reverse_proxy 127.0.0.1:3000
+	import /etc/caddy/wired-proxy.caddy
 }
 
 # the old address: send people to the domain

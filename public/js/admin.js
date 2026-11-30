@@ -126,7 +126,7 @@
 
   // ── moderation log ──
   const VERB = { issue: 'issued an account to', password: 'reset the password of', promote: 'promoted', demote: 'demoted',
-    ban: 'banned', unban: 'unbanned', erase: 'erased', delete: 'deleted a message from', motd: 'set the message of the day' };
+    ban: 'banned', unban: 'unbanned', erase: 'erased', delete: 'deleted a message from', motd: 'set the message of the day', nuke: 'wiped the public chat' };
   async function loadLog() {
     const list = await api('GET', '/api/modlog').catch(() => []);
     $('logCount').textContent = `${list.length} entr${list.length === 1 ? 'y' : 'ies'}`;

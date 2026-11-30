@@ -19,6 +19,8 @@ if ! as_app git diff --quiet "$OLD" "$NEW" -- package.json package-lock.json; th
   echo "· dependencies changed: npm ci"
   as_app npm ci --omit=dev --no-audit --no-fund
 fi
+# the maintenance page first (Caddy serves it during the restart), then the restart itself
+"$APP_DIR/deploy/sync-maintenance.sh" || echo "! maintenance page not updated" >&2
 systemctl restart wired.service
 sleep 2
 systemctl is-active --quiet wired.service && echo "· wired restarted" || { echo "! wired failed to start: journalctl -u wired -n 30" >&2; exit 1; }

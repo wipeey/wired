@@ -3,6 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const http = require('http');
+const https = require('https');
+const dns = require('dns');
+const net = require('net');
 const express = require('express');
 const session = require('express-session');
 const bcrypt = require('bcryptjs');
@@ -53,7 +56,37 @@ app.set('trust proxy', 'loopback');
 const server = http.createServer(app);
 const io = new Server(server);
 
+// sessions survive a restart (an update would otherwise log everyone out): a small json file, written
+// a second after a change, owner-only (a session id is as good as a password), expired ones dropped
+class FileStore extends session.Store {
+  constructor(file) {
+    super();
+    this.file = file;
+    this.timer = 0;
+    try { this.all = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { this.all = {}; }
+  }
+  expired(v) { return v?.cookie?.expires && new Date(v.cookie.expires) < Date.now(); }
+  later() { clearTimeout(this.timer); this.timer = setTimeout(() => this.flush(), 1000); }
+  flush() {
+    clearTimeout(this.timer);
+    for (const [k, v] of Object.entries(this.all)) if (this.expired(v)) delete this.all[k];
+    fs.writeFileSync(`${this.file}.tmp`, JSON.stringify(this.all), { mode: 0o600 });
+    fs.renameSync(`${this.file}.tmp`, this.file);
+  }
+  get(sid, cb) {
+    const v = this.all[sid];
+    if (this.expired(v)) { delete this.all[sid]; this.later(); return cb(null, null); }
+    cb(null, v ? JSON.parse(JSON.stringify(v)) : null);
+  }
+  set(sid, sess, cb) { this.all[sid] = JSON.parse(JSON.stringify(sess)); this.later(); cb?.(null); }
+  destroy(sid, cb) { delete this.all[sid]; this.later(); cb?.(null); }
+  touch(sid, sess, cb) { if (this.all[sid]) { this.all[sid].cookie = sess.cookie; this.later(); } cb?.(null); }
+}
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const sessionStore = new FileStore(path.join(DATA_DIR, 'sessions.json'));
+
 const sessionMiddleware = session({
+  store: sessionStore,
   secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
   resave: false,
   saveUninitialized: false,
@@ -65,6 +98,11 @@ app.use(express.json({ limit: '6mb' })); // room for a compressed picture, or an
 app.use(sessionMiddleware);
 app.use('/media', express.static(path.join(__dirname, 'assets'), { maxAge: '7d' }));
 app.use('/static', express.static(PUBLIC));
+// maintenance: Caddy serves these itself while wired is down (deploy/sync-maintenance.sh copies them out);
+// wired serves the same files too, so the chat can load them ahead and a direct run (no Caddy) works alike
+app.get('/_alive', (req, res) => res.set('Cache-Control', 'no-store').type('text').send('ok'));
+const MAINT = { 'index.html': path.join(PUBLIC, 'maintenance.html'), 'maintenance.jpg': path.join(__dirname, 'assets', 'maintenance.jpg'), 'corridors.mp3': path.join(__dirname, 'assets', 'corridors.mp3') };
+app.get('/_maintenance/:f', (req, res) => (Object.hasOwn(MAINT, req.params.f) ? res.sendFile(MAINT[req.params.f]) : res.status(404).end()));
 
 const page = name => (req, res) => res.sendFile(path.join(PUBLIC, name));
 
@@ -358,11 +396,231 @@ app.get('/uploads/:id', requireUser, (req, res) => {
   if (!/^[0-9a-f-]{36}$/.test(id)) return res.status(404).end();
   const f = fs.readdirSync(UP_DIR).find(x => x.startsWith(id + '.'));
   if (!f) return res.status(404).end(); // pruned
-  res.set('Cache-Control', 'private, max-age=604800');
+  res.set('Cache-Control', 'private, max-age=604800').set('X-Content-Type-Options', 'nosniff')
+    .set('Content-Security-Policy', "default-src 'none'; sandbox");
   res.sendFile(path.join(UP_DIR, f));
 });
 // a picture may only be posted by whoever uploaded it
 const myUpload = (id, name) => (typeof id === 'string' && uploads.get(id)?.by === name ? id : null);
+
+// ── pictures from links: the server fetches them and re-hosts them like an upload, so a link's host never
+// sees who is reading (no IPs, no tracking pixels), and a picture can't be swapped after it was posted.
+// The fetch is boxed in: public addresses only (checked on the address actually connected to, so DNS tricks
+// can't reach the server's own network or the cloud metadata), ports 80/443, png/jpeg/gif/webp checked on
+// their bytes (never svg: it can carry scripts), a size cap, a deadline, a few redirects, sane dimensions.
+const LINK_MAX_BYTES = 6_000_000;
+const LINK_MAX_SIDE = 10_000, LINK_MAX_PIXELS = 50_000_000; // a tiny file can still decode to gigabytes
+const LINK_TRIES = 2;                                        // urls looked at per message
+// two lists: node checks an ipv4 address against ipv6 rules too (as ::ffff:a.b.c.d), so one list would let
+// the ipv4-mapped rule below block every ipv4 address
+const NOT_PUBLIC_V4 = new net.BlockList(), NOT_PUBLIC_V6 = new net.BlockList();
+for (const [a, p] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]])
+  NOT_PUBLIC_V4.addSubnet(a, p, 'ipv4');
+// ipv4-mapped, 6to4, nat64 and the rest embed an ipv4 address: refused whole rather than unpacked
+for (const [a, p] of [['::', 96], ['::1', 128], ['::ffff:0:0', 96], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32], ['2002::', 16],
+  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]])
+  NOT_PUBLIC_V6.addSubnet(a, p, 'ipv6');
+const isPublicIp = ip => {
+  const v = net.isIP(ip);
+  if (v === 4) return !NOT_PUBLIC_V4.check(ip, 'ipv4');
+  if (v === 6) return !NOT_PUBLIC_V6.check(ip, 'ipv6');
+  return false;
+};
+// dns for the picture fetcher: every address a name gives must be public (one private address and it's refused)
+function publicLookup(hostname, opts, cb) {
+  dns.lookup(hostname, { all: true }, (err, addrs) => {
+    if (err) return cb(err);
+    if (!addrs.length || !addrs.every(a => isPublicIp(a.address))) return cb(new Error('not a public address'));
+    if (opts?.all) return cb(null, addrs);
+    cb(null, addrs[0].address, addrs[0].family);
+  });
+}
+// width × height from the file's own header, or null if it can't be read (then it's refused)
+function imageSize(b, ext) {
+  try {
+    if (ext === 'png') return b.toString('latin1', 12, 16) === 'IHDR' ? { w: b.readUInt32BE(16), h: b.readUInt32BE(20) } : null;
+    if (ext === 'gif') return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
+    if (ext === 'webp') {
+      if (b.toString('latin1', 8, 12) !== 'WEBP') return null;
+      const kind = b.toString('latin1', 12, 16);
+      if (kind === 'VP8 ') return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
+      if (kind === 'VP8L') { const x = b.readUInt32LE(21); return { w: (x & 0x3fff) + 1, h: ((x >>> 14) & 0x3fff) + 1 }; }
+      if (kind === 'VP8X') return { w: b.readUIntLE(24, 3) + 1, h: b.readUIntLE(27, 3) + 1 };
+      return null;
+    }
+    if (ext === 'jpg') {
+      let i = 2;
+      while (i + 9 < b.length) {
+        if (b[i] !== 0xff) return null;
+        const mk = b[i + 1];
+        if (mk === 0xff) { i++; continue; }
+        if (mk === 0x01 || (mk >= 0xd0 && mk <= 0xd9)) { i += 2; continue; }
+        if (mk >= 0xc0 && mk <= 0xcf && mk !== 0xc4 && mk !== 0xc8 && mk !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+        i += 2 + b.readUInt16BE(i + 2);
+      }
+    }
+  } catch {}
+  return null;
+}
+const LINK_PAGE_BYTES = 512_000; // a page's head is all a preview needs: the rest isn't read
+// GET a public url, boxed in (see above). `types`: the content types wanted; a page (text/html) is read only
+// up to LINK_PAGE_BYTES, a picture must fit in `max` whole. → { buf, type, url } (url: after redirects)
+function safeGet(href, { types, max = LINK_MAX_BYTES, accept = '*/*' }, redirects = 3) {
+  return new Promise((ok, ko) => {
+    let u;
+    try { u = new URL(href); } catch { return ko(new Error('bad url')); }
+    if (!/^https?:$/.test(u.protocol) || u.username || u.password) return ko(new Error('bad url'));
+    if (u.port && u.port !== '80' && u.port !== '443') return ko(new Error('port not allowed'));
+    const host = u.hostname.replace(/^\[|\]$/g, '');
+    if (net.isIP(host) && !isPublicIp(host)) return ko(new Error('not a public address')); // a literal ip skips dns
+    const lib = u.protocol === 'https:' ? https : http;
+    const req = lib.get(u, {
+      lookup: publicLookup, agent: false,
+      headers: { 'user-agent': 'Mozilla/5.0 (compatible; WIRED-preview)', accept, 'accept-language': 'fr,en;q=0.8' },
+    }, res => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
+        res.resume();
+        if (!redirects) return ko(new Error('too many redirects'));
+        let next;
+        try { next = new URL(res.headers.location, u).href; } catch { return ko(new Error('bad redirect')); }
+        return safeGet(next, { types, max, accept }, redirects - 1).then(ok, ko);
+      }
+      const type = String(res.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+      const page = type === 'text/html';
+      if (res.statusCode !== 200 || !types.includes(type) || (!page && +res.headers['content-length'] > max)) { res.destroy(); return ko(new Error('unwanted')); }
+      const cap = page ? LINK_PAGE_BYTES : max;
+      const chunks = [];
+      let n = 0, done = false;
+      const finish = () => { if (!done) { done = true; ok({ buf: Buffer.concat(chunks), type, url: u.href }); } };
+      res.on('data', c => {
+        if (done) return;
+        n += c.length;
+        if (n <= cap) return chunks.push(c);
+        if (!page) { done = true; res.destroy(); return ko(new Error('too heavy')); }
+        chunks.push(c.subarray(0, c.length - (n - cap)));
+        res.destroy();
+        finish();
+      });
+      res.on('end', finish);
+      res.on('error', e => (done ? null : ko(e)));
+    });
+    const deadline = setTimeout(() => req.destroy(new Error('too slow')), 10_000);
+    req.on('close', () => clearTimeout(deadline));
+    req.on('error', ko);
+  });
+}
+const PIC_TYPES = Object.keys(UP_TYPES);
+const PIC_ACCEPT = 'image/webp,image/png,image/jpeg,image/gif;q=0.9,*/*;q=0.1';
+// a fetched picture, checked (its bytes, its dimensions) and saved like an upload → its id, or null
+function keepPicture({ buf, type }, by) {
+  const ext = UP_TYPES[type];
+  if (!ext || !UP_MAGIC[ext].every((x, i) => buf[i] === x)) return null;
+  const size = imageSize(buf, ext);
+  if (!size || !size.w || !size.h || size.w > LINK_MAX_SIDE || size.h > LINK_MAX_SIDE || size.w * size.h > LINK_MAX_PIXELS) return null;
+  const id = crypto.randomUUID();
+  fs.writeFileSync(path.join(UP_DIR, `${id}.${ext}`), buf);
+  uploads.set(id, { by, ext });
+  pruneUploads();
+  return id;
+}
+// a page's card: its title, description, site and picture, from its open graph tags (or its <title>)
+const oneLine = (t, max) => [...unent(String(t || '')).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, max).join('');
+async function previewOf(buf, pageUrl, by) {
+  const html = buf.toString(/charset=["']?(iso-8859-1|windows-1252|latin1)/i.test(buf.toString('latin1', 0, 4096)) ? 'latin1' : 'utf8');
+  const head = html.slice(0, html.search(/<\/head>/i) + 1 || undefined);
+  const meta = {};
+  for (const tag of head.match(/<meta\b[^>]*>/gi) || []) {
+    const attr = k => (tag.match(new RegExp(`\\b${k}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i')) || []).slice(2).find(x => x !== undefined);
+    const key = (attr('property') || attr('name') || '').toLowerCase();
+    const content = attr('content');
+    if (key && content !== undefined && !(key in meta)) meta[key] = content;
+  }
+  const title = oneLine(meta['og:title'] || meta['twitter:title'] || (head.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1], 160);
+  if (!title) return null;
+  const p = {
+    title,
+    desc: oneLine(meta['og:description'] || meta['twitter:description'] || meta.description, 280),
+    site: oneLine(meta['og:site_name'], 60) || new URL(pageUrl).hostname.replace(/^www\./, ''),
+  };
+  const imgUrl = meta['og:image'] || meta['og:image:url'] || meta['twitter:image'];
+  if (imgUrl) {
+    try {
+      const pic = await safeGet(new URL(unent(imgUrl), pageUrl).href, { types: PIC_TYPES, max: 2_000_000, accept: PIC_ACCEPT });
+      p.img = keepPicture(pic, by) || undefined;
+    } catch {}
+  }
+  return p;
+}
+// links in a message, as the chat shows them (trailing punctuation isn't part of a link)
+const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi;
+const trimUrl = x => { x = x.replace(/[.,;:!?'"]+$/, ''); return x.endsWith(')') && !x.includes('(') ? x.slice(0, -1) : x; };
+const linksIn = text => [...text.matchAll(URL_RE)].map(m => trimUrl(m[0]));
+const linkBusy = new Set(); // one link fetch at a time per person
+// the big sites bury their tags under megabytes of script: their oembed (a small official summary) is asked instead
+const OEMBED = [
+  [/(^|\.)(youtube\.com|youtu\.be)$/, u => `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(u)}`],
+  [/(^|\.)soundcloud\.com$/, u => `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(u)}`],
+  [/^open\.spotify\.com$/, u => `https://open.spotify.com/oembed?url=${encodeURIComponent(u)}`],
+  [/(^|\.)vimeo\.com$/, u => `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(u)}`],
+  [/(^|\.)(dailymotion\.com|dai\.ly)$/, u => `https://www.dailymotion.com/services/oembed?format=json&url=${encodeURIComponent(u)}`],
+];
+async function oembedPreview(link, by) {
+  let host;
+  try { host = new URL(link).hostname.toLowerCase(); } catch { return null; }
+  const hit = OEMBED.find(([re]) => re.test(host));
+  if (!hit) return null;
+  const got = await safeGet(hit[1](link), { types: ['application/json', 'text/json', 'text/javascript'], max: 200_000, accept: 'application/json' });
+  const o = JSON.parse(got.buf.toString('utf8'));
+  const title = oneLine(o.title, 160);
+  if (!title) return null;
+  const p = { title, desc: oneLine(o.author_name, 120), site: oneLine(o.provider_name, 60) || host.replace(/^www\./, '') };
+  if (typeof o.thumbnail_url === 'string') {
+    try { p.img = keepPicture(await safeGet(o.thumbnail_url, { types: PIC_TYPES, max: 2_000_000, accept: PIC_ACCEPT }), by) || undefined; } catch {}
+  }
+  return p;
+}
+
+// what a message's links become: the first picture shows under it (and its link hides), the first page gets a card
+async function linkExtras(msg, by, emit) {
+  if (linkBusy.has(by)) return;
+  const links = linksIn(msg.text).slice(0, LINK_TRIES);
+  if (!links.length) return;
+  linkBusy.add(by);
+  try {
+    for (const link of links) {
+      if (msg.img && msg.preview) break;
+      try {
+        if (!msg.preview) {
+          const o = await oembedPreview(link, by).catch(() => null);
+          if (o) { msg.preview = { url: link, ...o }; emit({ id: msg.id, preview: msg.preview }); continue; }
+        }
+        const got = await safeGet(link, { types: msg.img ? ['text/html'] : [...PIC_TYPES, 'text/html'], accept: `text/html,${PIC_ACCEPT}` });
+        if (got.type === 'text/html') {
+          if (msg.preview) continue;
+          const p = await previewOf(got.buf, got.url, by);
+          if (!p) continue;
+          msg.preview = { url: link, ...p }; // the message object kept in history / the dm list gets it too
+          emit({ id: msg.id, preview: msg.preview });
+        } else {
+          const id = keepPicture(got, by);
+          if (!id) continue;
+          msg.img = id;
+          msg.imgLink = link; // the link it came from: shown as the picture, not as a link anymore
+          emit({ id: msg.id, img: id, link });
+        }
+      } catch {}
+    }
+  } finally {
+    linkBusy.delete(by);
+  }
+}
+
+// ── smileys: the names the chat knows (:ange: …), from the files in public/smileys ──
+const SMILEYS = new Set(fs.readdirSync(path.join(PUBLIC, 'smileys')).map(f => f.replace(/\.[a-z]+$/, '')));
+const MAX_REACTIONS = 24; // different smileys on one message
+// a reply quotes a short piece of what it answers (kept with the reply: the original may go)
+const quoteOf = r => ({ id: r.id, from: r.anon ? 'Anonymous' : r.from, text: [...(r.text || (r.img ? '[picture]' : ''))].slice(0, 90).join('') });
 
 app.get('/api/modlog', requireUser, requireAdmin, (req, res) => res.json(modlog.slice(-100).reverse()));
 
@@ -750,18 +1008,24 @@ io.on('connection', socket => {
   // a message is a string, or { text, me } for "/me does something"
   socket.on('message', payload => {
     if (!users[name] || isBanned(name)) return;
-    const { text: raw = '', me, anon, img: imgId } = typeof payload === 'string' ? { text: payload } : payload || {};
+    const { text: raw = '', me, anon, img: imgId, reply: replyId } = typeof payload === 'string' ? { text: payload } : payload || {};
     if (typeof raw !== 'string') return;
     const text = raw.trim().slice(0, MAX_MSG);
     const img = myUpload(imgId, name);
     if (!text && !img) return;
+    const replied = typeof replyId === 'string' && history.find(x => x.id === replyId);
+    const reply = replied ? quoteOf(replied) : undefined;
     if (anon) {
       // /ano: "Anonymous" for everyone; the log keeps who it was, for the sysops
       logMod(name, 'ano', '', text.slice(0, 80));
-      return push({ id: crypto.randomUUID(), type: 'chat', from: 'Anonymous', role: 'anon', anon: true, realFrom: name, text, img, at: Date.now() });
+      const m = { id: crypto.randomUUID(), type: 'chat', from: 'Anonymous', role: 'anon', anon: true, realFrom: name, text, img, reply, at: Date.now() };
+      push(m);
+      return linkExtras(m, name, p => io.emit('msg:extra', p));
     }
     countMsg();
-    push({ id: crypto.randomUUID(), type: 'chat', from: name, role: users[name].role, text, img, me: !!me, at: Date.now() });
+    const m = { id: crypto.randomUUID(), type: 'chat', from: name, role: users[name].role, text, img, reply, me: !!me, at: Date.now() };
+    push(m);
+    linkExtras(m, name, p => io.emit('msg:extra', p));
   });
 
   socket.on('poll:create', ({ q, options } = {}) => {
@@ -784,6 +1048,40 @@ io.on('connection', socket => {
   socket.on('poll:clear', () => { if (users[name]?.role === 'admin') { poll = null; sendPoll(); } });
 
   // admins can remove a public message
+  // react to a message with a smiley: the same one again takes it back
+  let reactTimes = []; // a burst is fine (shift+click several), a flood isn't: 10 every 2 s
+  socket.on('react', ({ id, s } = {}) => {
+    if (typeof id !== 'string' || typeof s !== 'string' || !SMILEYS.has(s) || isBanned(name)) return;
+    const now = Date.now();
+    reactTimes = reactTimes.filter(t => now - t < 2000);
+    if (reactTimes.length >= 10) return;
+    reactTimes.push(now);
+    const pub = history.find(x => x.id === id);
+    const m = pub || dmsOf(name).find(x => x.id === id);
+    if (!m) return;
+    const r = (m.reactions ||= {});
+    if (!r[s] && Object.keys(r).length >= MAX_REACTIONS) return;
+    const who = (r[s] ||= []);
+    const i = who.indexOf(name);
+    if (i >= 0) who.splice(i, 1); else who.push(name);
+    if (!who.length) delete r[s];
+    const p = { id, reactions: r };
+    if (pub) io.emit('reactions', p);
+    else io.to(`user:${m.from}`).to(`user:${m.to}`).emit('reactions', p);
+  });
+
+  // /nuke: a sysop wipes the whole public conversation (its pictures too); DMs stay
+  socket.on('chat:nuke', () => {
+    if (users[name]?.role !== 'admin') return;
+    const n = history.length;
+    const gone = new Set(history.flatMap(m => [m.img, m.preview?.img]).filter(Boolean));
+    for (const f of fs.readdirSync(UP_DIR)) if (gone.has(f.split('.')[0])) fs.rmSync(path.join(UP_DIR, f), { force: true });
+    gone.forEach(id => uploads.delete(id));
+    history.length = 0;
+    logMod(name, 'nuke', '', `${n} messages`);
+    io.emit('chat:nuked', { by: name });
+  });
+
   socket.on('message:delete', id => {
     if (users[name]?.role !== 'admin') return;
     const i = history.findIndex(m => m.id === id);
@@ -826,20 +1124,22 @@ io.on('connection', socket => {
     io.to(`user:${peer}`).emit('dm:read', { by: name, at });
   });
 
-  socket.on('dm:send', ({ to, text = '', me, img: imgId } = {}) => {
+  socket.on('dm:send', ({ to, text = '', me, img: imgId, reply: replyId } = {}) => {
     if (!users[name] || typeof to !== 'string' || typeof text !== 'string') return;
     if (to === name || !users[to] || isBanned(to) || isBanned(name)) return;
     text = text.trim().slice(0, MAX_MSG);
     const img = myUpload(imgId, name);
     if (!text && !img) return;
     countMsg();
-    const m = { id: crypto.randomUUID(), from: name, to, role: users[name].role, text, img, me: !!me, at: Date.now() };
     const key = dmKey(name, to);
     const list = dms.get(key) || [];
+    const replied = typeof replyId === 'string' && list.find(x => x.id === replyId);
+    const m = { id: crypto.randomUUID(), from: name, to, role: users[name].role, text, img, reply: replied ? quoteOf(replied) : undefined, me: !!me, at: Date.now() };
     list.push(m);
     if (list.length > DM_HISTORY) list.shift();
     dms.set(key, list);
     io.to(`user:${to}`).to(`user:${name}`).emit('dm', m);
+    linkExtras(m, name, p => io.to(`user:${to}`).to(`user:${name}`).emit('msg:extra', p));
   });
 
   // ping: a nudge sent to one person
@@ -933,6 +1233,18 @@ io.on('connection', socket => {
   });
   socket.on('jam:join', id => { const j = jams.get(id); if (j && !isBanned(name)) joinJam(socket, j); });
   socket.on('jam:leave', () => leaveJam(socket));
+  // invite someone into the jam I'm in: they get a notice with a way straight in
+  const lastJamInvite = new Map(); // name → time, so nobody gets spammed
+  socket.on('jam:invite', to => {
+    const j = myJam();
+    if (!j || isBanned(name) || typeof to !== 'string' || to === name || !users[to] || isBanned(to)) return;
+    if (!online.has(to)) return socket.emit('jam:notice', `${to} is not here`);
+    if (jamNames(j).includes(to)) return socket.emit('jam:notice', `${to} is already in the jam`);
+    if (Date.now() - (lastJamInvite.get(to) || 0) < 15_000) return socket.emit('jam:notice', `${to} was just invited`);
+    lastJamInvite.set(to, Date.now());
+    io.to(`user:${to}`).emit('jam:invited', { id: j.id, name: j.name, from: name });
+    socket.emit('jam:notice', `invitation sent to ${to}`);
+  });
   let resolving = false;
   // { url, now }: now = play it right away (an album: its tracks go first, in order)
   socket.on('jam:add', async payload => {
@@ -969,6 +1281,15 @@ io.on('connection', socket => {
     if (!j || !j.current || !canControl(j, name)) return;
     if (j.paused) { j.startedAt = Date.now() - j.pausedAt * 1000; j.paused = false; }
     else { j.pausedAt = jamPos(j); j.paused = true; }
+    sendJam(j);
+  });
+  // move to another point of the track: the clock jumps, and every player follows it
+  socket.on('jam:seek', t => {
+    const j = myJam();
+    t = Number(t);
+    if (!j || !j.current || !canControl(j, name) || !Number.isFinite(t) || t < 0 || t > 24 * 3600) return;
+    if (j.paused) j.pausedAt = t;
+    else j.startedAt = Date.now() - t * 1000;
     sendJam(j);
   });
   socket.on('jam:unqueue', uid => {
@@ -1014,4 +1335,17 @@ server.listen(PORT, HOST, () => {
   console.log(`· wired is listening on ${HOST}:${PORT}`);
   if (users.admin && bcrypt.compareSync('admin', users.admin.hash))
     console.log('· WARNING: admin still has the default password "admin" — change it from /admin');
+});
+
+// a restart (an update, systemctl restart): everyone's chat fades to the maintenance screen right away,
+// rather than waiting to notice the connection is gone; pending account changes are written first
+let stopping = false;
+for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, () => {
+  if (stopping) return;
+  stopping = true;
+  clearTimeout(saveTimer);
+  saveUsers();
+  sessionStore.flush();
+  io.emit('server:restarting');
+  setTimeout(() => process.exit(0), 400); // long enough for the notice to leave
 });

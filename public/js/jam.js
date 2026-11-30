@@ -7,6 +7,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
   let offset = 0;       // server clock − my clock
   let player = null;    // { uid, provider, api, playing }
   let winEl = null;
+  let seeking = false;  // the position bar is being dragged
   const vol = () => Math.round((+(localStorage.getItem('wired.jamvol') ?? 80)) * WVol.get());
 
   const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
@@ -24,6 +25,17 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
       title: 'new jam',
       text: `♪ ${host} opened “${name}”`,
       actions: [{ label: 'Join', fn: () => socket.emit('jam:join', id) }],
+    });
+  });
+  // someone invites me into their jam
+  socket.on('jam:invited', ({ id, name, from } = {}) => {
+    if (typeof id !== 'string' || st?.id === id) return;
+    WSfx.play('received');
+    WWin.toast({
+      title: 'jam invitation',
+      text: `♪ ${from} invites you to “${name}”`,
+      actions: [{ label: 'Join', fn: () => join(id) }],
+      timeout: 20000,
     });
   });
   function renderList() {
@@ -76,6 +88,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
           <canvas class="jam-meter" width="230" height="46" aria-hidden="true"></canvas>
           <div class="jam-time"><span class="jam-t">--:--</span><span class="jam-by whisper"></span></div>
         </div>
+        <input class="jam-seek" type="range" min="0" max="0" step="1" value="0" aria-label="position in the track">
         <div class="jam-player"></div>
         <p class="jam-note whisper"></p>
         <div class="jam-ctl">
@@ -97,6 +110,10 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     q('.w95-x').addEventListener('click', () => socket.emit('jam:leave'));
     q('.jam-play').addEventListener('click', () => socket.emit('jam:pause'));
     q('.jam-skip').addEventListener('click', () => socket.emit('jam:skip'));
+    // moving through the track: the bar follows the music, except while you hold it; letting go moves everyone
+    const seek = q('.jam-seek');
+    seek.addEventListener('input', () => { seeking = true; winEl.querySelector('.jam-t').textContent = `${mmss(+seek.value)} / ${mmss(+seek.max)}`; });
+    seek.addEventListener('change', () => { seeking = false; socket.emit('jam:seek', +seek.value); });
     const range = q('.jam-vol input');
     range.value = localStorage.getItem('wired.jamvol') ?? 80;
     range.addEventListener('input', () => { localStorage.setItem('wired.jamvol', range.value); player?.api?.volume?.(vol()); });
@@ -143,6 +160,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     q('.jam-play').textContent = st.paused ? 'Play' : 'Pause';
     q('.jam-play').disabled = !can || !st.current;
     q('.jam-skip').disabled = !can || !st.current;
+    q('.jam-seek').disabled = !can || !st.current || (st.current.provider === 'bandcamp' && !st.current.stream);
     q('.jam-url').disabled = !can;
     q('.jam-add').querySelectorAll('button').forEach(b => (b.disabled = !can));
     q('.jam-url').placeholder = can ? 'youtube / soundcloud / bandcamp / spotify link' : `only ${st.host} picks the music`;
@@ -255,7 +273,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     if (cur.provider === 'youtube') {
       await ytReady();
       if (player !== me_) return;
-      box.classList.add('yt'); // shown: youtube only plays reliably in a visible player of at least 200×200
+      box.classList.add('yt'); // hidden, but at the 200×200 youtube needs to play at all
       const yt = new YT.Player(slot, {
         host: 'https://www.youtube-nocookie.com', // privacy-enhanced mode (fewer cookies; it doesn't remove ads)
         videoId: cur.id, width: '100%', height: '200',
@@ -340,6 +358,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
 
   // show (or hide again) the real youtube player, when it needs a click from you
   function needsYou(on) {
+    winEl?.querySelector('.jam-player')?.classList.toggle('show-yt', !!on);
     const note = winEl?.querySelector('.jam-note');
     if (!note) return;
     if (on) note.textContent = 'youtube is waiting for you (an ad, or your browser blocked the autoplay): click the video below.';
@@ -438,10 +457,15 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
           g.fillRect(14 + b * 14, 42 - k * 4, 12, 3);
         }
       }
-      // time
-      if (player?.api) {
-        winEl.querySelector('.jam-t').textContent = `${mmss(player.api.time?.() || pos())} / ${mmss(player.api.dur?.())}`;
-      } else winEl.querySelector('.jam-t').textContent = st?.current ? mmss(pos()) : '--:--';
+      // time, and the position bar (left alone while someone drags it)
+      const seekEl = winEl.querySelector('.jam-seek');
+      if (!seeking) {
+        const now = player?.api ? (player.api.time?.() || pos()) : st?.current ? pos() : 0;
+        const dur = player?.api?.dur?.();
+        winEl.querySelector('.jam-t').textContent = player?.api ? `${mmss(now)} / ${mmss(dur)}` : st?.current ? mmss(now) : '--:--';
+        seekEl.max = isFinite(dur) && dur > 0 ? Math.floor(dur) : 0;
+        seekEl.value = Math.min(Math.floor(now), +seekEl.max);
+      }
     }
     requestAnimationFrame(draw);
   })();
@@ -453,5 +477,8 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     return j ? { id: j.id, name: j.name } : null;
   };
   const join = id => (st?.id === id ? showWin() : socket.emit('jam:join', id));
-  return { renderList, count: () => list.length, open: showWin, jamOfUser, join };
+  // the jam I'm in, as the list shows it (name, members…), or null
+  const current = () => (st ? list.find(j => j.id === st.id) || null : null);
+  const invite = who => socket.emit('jam:invite', who);
+  return { renderList, count: () => list.length, open: showWin, jamOfUser, join, current, invite };
 };

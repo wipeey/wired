@@ -345,10 +345,16 @@ html.cursed.cursed-flip { filter: invert(1) hue-rotate(180deg); }
 .jam-player.show { position: static; width: auto; height: auto; opacity: 1; pointer-events: auto; }
 .jam-player.show iframe { width: 100%; height: 42px; }
 /* youtube: its player in sight (youtube needs a visible one), the others stay hidden */
-.jam-player.yt { position: static; width: auto; height: auto; opacity: 1; pointer-events: auto; border: 2px solid; border-color: #000 #5a4048 #5a4048 #000; background: #000; }
-.jam-player.yt iframe, .jam-player.yt > div { width: 100%; height: 200px; }
-/* youtube asking for a click (an ad, blocked autoplay): its player, at a size it accepts */
-.jam-player.show-yt iframe, .jam-player.show-yt > div { width: 100%; height: 200px; }
+/* youtube: no picture either, but its player keeps the 200×200 youtube requires to play — out of sight.
+   1% opacity, not 0: the browser treats a fully transparent frame as hidden and blocks its autoplay. */
+.jam-player.yt { width: 200px; height: 200px; opacity: 0.01; }
+.jam-player.yt iframe, .jam-player.yt > div { width: 200px; height: 200px; }
+/* youtube asking for a click (an ad, blocked autoplay): its player shows, until it plays */
+.jam-player.yt.show-yt { position: static; width: auto; height: auto; opacity: 1; pointer-events: auto; border: 2px solid; border-color: #000 #5a4048 #5a4048 #000; background: #000; }
+.jam-player.yt.show-yt iframe, .jam-player.yt.show-yt > div { width: 100%; height: 200px; }
+/* the position in the track: drag it to move everyone there */
+.jam-seek { display: block; width: 100%; margin: 0; }
+.jam-seek:disabled { opacity: 0.4; }
 .jam-src { color: #49d2ff; }
 .jam-note { margin: 0; font-size: 10px; color: #7fe3ff; }
 .jam-note:empty { display: none; }
