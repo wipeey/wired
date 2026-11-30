@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WIRED :: access denied</title>
+  <link rel="stylesheet" href="/static/css/wired.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 8 8%27 shape-rendering=%27crispEdges%27%3E%3Cpath fill=%27%23d6708b%27 d=%27M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1z%27/%3E%3Cpath fill=%27%23000%27 d=%27M3 2h2v1h1v2H5v1H3V5H2V3h1z%27/%3E%3C/svg%3E">
+  <style>
+    /* every slice of the picture shares this framing, so they line up once settled */
+    .backdrop, .slice {
+      background: var(--ink) url(/media/badpassword.png) no-repeat;
+      background-size: auto 82vh;
+      background-position: center 40%;
+    }
+    .backdrop { animation: tear 4s infinite steps(1); }
+    .backdrop.hold { visibility: hidden; animation: none; }
+    @keyframes tear {
+      0%, 88%, 100% { transform: none; filter: none; }
+      89% { transform: translateX(-6px); filter: hue-rotate(-20deg) contrast(1.4); }
+      90% { transform: translateX(4px) skewX(2deg); }
+      91% { transform: none; filter: invert(1); }
+      92% { filter: none; }
+    }
+
+    .slice { position: fixed; inset: 0; z-index: 0; visibility: hidden; }
+    .slice.on { visibility: visible; }
+
+    /* CRT power-on: a line that opens into the picture */
+    #crt {
+      position: fixed;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      background: #efe6cf;
+      box-shadow: 0 0 18px 4px rgba(214, 112, 139, 0.6);
+      transform: scaleX(0);
+      z-index: 2;
+      pointer-events: none;
+    }
+    #crt.go { animation: crt 0.9s steps(9) forwards; }
+    @keyframes crt {
+      0% { transform: scaleX(0); opacity: 1; }
+      35% { transform: scaleX(1); opacity: 1; }
+      60% { transform: scaleX(1) scaleY(30); opacity: 0.5; }
+      100% { transform: scaleX(1) scaleY(260); opacity: 0; }
+    }
+
+    main {
+      position: relative;
+      z-index: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7vh 0 8vh;
+      text-align: center;
+    }
+    h1 {
+      margin: 0;
+      font-weight: normal;
+      font-size: 13px;
+      letter-spacing: 0.8em;
+      color: var(--pink);
+      min-height: 4.5em;
+    }
+    .verdict { line-height: 2.2; min-height: 6.6em; }
+    .verdict p { margin: 0; min-height: 2.2em; }
+    [data-reveal]:not(.shown) { visibility: hidden; }
+
+    /* glitch bursts over the whole page */
+    body.burst main { transform: translateX(3px); text-shadow: -2px 0 #4cc3c9, 2px 0 var(--pink); }
+    body.burst .backdrop { filter: hue-rotate(40deg) contrast(1.6); transform: translateX(-8px); }
+    .flick { animation: flick 0.6s steps(6); }
+    @keyframes flick { 0%, 40%, 80% { opacity: 0; } 20%, 60%, 100% { opacity: 1; } }
+  </style>
+</head>
+<body>
+  <div class="backdrop hold" id="backdrop"></div>
+  <div id="slices"></div>
+  <div id="crt"></div>
+  <main>
+    <h1><span data-reveal id="stopIcon"><i class="ico" data-icon="stop" data-scale="2"></i></span><br><br><span id="title"></span></h1>
+    <div class="verdict">
+      <p id="line1"></p>
+      <p class="whisper" data-reveal id="line2">error 0x0D &middot; the wired does not recognize this presence</p>
+      <p data-reveal id="back"><a class="btn" href="/login">return</a></p>
+    </div>
+  </main>
+  <script src="/static/js/icons.js"></script>
+  <script src="/static/js/clicks.js"></script>
+  <script src="/static/js/cursed.js"></script>
+  <script>
+  (() => {
+    const $ = id => document.getElementById(id);
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const rand = (a, b) => a + Math.random() * (b - a);
+    const NOISE = '█▓▒░#%&@$?/\\|<>*+=~^';
+
+    // ── lavender: fades in, follows you until you leave ──
+    const song = new Audio('/media/lavender.mp3');
+    song.loop = true;
+    song.volume = 0;
+    const target = 0.6 * Math.max(0, Math.min(100, +(localStorage.getItem('wired.vol') ?? 70))) / 100;
+    function fadeIn() {
+      const t0 = performance.now();
+      const step = () => {
+        song.volume = Math.min(target, ((performance.now() - t0) / 4000) * target);
+        if (song.volume < target) requestAnimationFrame(step);
+      };
+      step();
+    }
+    song.play().then(fadeIn).catch(() => {
+      // autoplay blocked: start on the first interaction instead
+      const once = () => { song.play().then(fadeIn).catch(() => {}); removeEventListener('pointerdown', once); removeEventListener('keydown', once); };
+      addEventListener('pointerdown', once);
+      addEventListener('keydown', once);
+    });
+
+    const TITLE = 'ACCESS DENIED';
+    const LINE1 = 'you are not who you say you are.';
+
+    // text that decodes out of noise, one character at a time
+    async function decode(el, text, perChar = 70, scramble = 4) {
+      const out = [...text].map(() => ' ');
+      for (let i = 0; i < text.length; i++) {
+        if (text[i] === ' ') { out[i] = ' '; continue; }
+        for (let k = 0; k < scramble; k++) {
+          out[i] = NOISE[Math.floor(Math.random() * NOISE.length)];
+          el.textContent = out.join('');
+          await sleep(perChar / scramble);
+        }
+        out[i] = text[i];
+        el.textContent = out.join('');
+      }
+    }
+    // slow typing that sometimes hits the wrong key and takes it back
+    async function typeBadly(el, text) {
+      for (let i = 0; i < text.length; i++) {
+        if (Math.random() < 0.12 && text[i] !== ' ') {
+          el.textContent = text.slice(0, i) + NOISE[Math.floor(Math.random() * NOISE.length)];
+          await sleep(rand(120, 220));
+        }
+        el.textContent = text.slice(0, i + 1);
+        await sleep(rand(50, 120));
+      }
+    }
+    const show = (id, flick = true) => { $(id).classList.add('shown'); if (flick) $(id).classList.add('flick'); };
+    async function burst(ms = 90) { document.body.classList.add('burst'); await sleep(ms); document.body.classList.remove('burst'); }
+
+    // the picture arrives as torn horizontal slices, out of order, sliding into place
+    async function slices() {
+      const N = 16, box = $('slices'), parts = [];
+      for (let i = 0; i < N; i++) {
+        const d = document.createElement('div');
+        d.className = 'slice';
+        d.style.clipPath = `inset(${(i * 100) / N}% 0 ${100 - ((i + 1) * 100) / N}% 0)`;
+        box.append(d);
+        parts.push(d);
+      }
+      const order = parts.map((_, i) => i).sort(() => Math.random() - 0.5);
+      for (const i of order) {
+        const d = parts[i];
+        d.classList.add('on');
+        d.style.transform = `translateX(${rand(-80, 80)}px)`;
+        d.style.filter = Math.random() < 0.3 ? 'invert(1)' : Math.random() < 0.5 ? 'hue-rotate(-60deg) saturate(2)' : 'none';
+        // settle in two jerks
+        setTimeout(() => { d.style.transform = `translateX(${rand(-12, 12)}px)`; d.style.filter = 'none'; }, 140);
+        setTimeout(() => { d.style.transform = 'none'; }, 320);
+        if (Math.random() < 0.25) burst(70);
+        await sleep(rand(80, 200));
+      }
+      await sleep(400);
+      $('backdrop').classList.remove('hold');
+      box.remove();
+    }
+
+    // random glitch bursts while the page assembles, then rarely after
+    let calm = false;
+    (async function glitches() {
+      while (true) {
+        await sleep(calm ? rand(5000, 11000) : rand(500, 1400));
+        burst(rand(60, 140));
+      }
+    })();
+
+    (async () => {
+      await sleep(700);                     // darkness first
+      $('crt').classList.add('go');         // the tube warms up
+      await sleep(600);
+      await slices();                       // the picture tears into place
+      await sleep(300);
+      show('stopIcon');
+      await sleep(500);
+      await decode($('title'), TITLE, 110, 5);
+      await sleep(700);
+      await typeBadly($('line1'), LINE1);
+      await sleep(600);
+      show('line2');
+      await sleep(1200);
+      show('back');
+      calm = true;
+    })();
+  })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WIRED</title>
+  <link rel="stylesheet" href="/static/css/wired.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 8 8%27 shape-rendering=%27crispEdges%27%3E%3Cpath fill=%27%23d6708b%27 d=%27M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1z%27/%3E%3Cpath fill=%27%23000%27 d=%27M3 2h2v1h1v2H5v1H3V5H2V3h1z%27/%3E%3C/svg%3E">
+  <style>
+    body { overflow: hidden; }
+
+    /* the win95 "opening window" rubber band, growing out of the centre */
+    #zoom {
+      position: fixed;
+      border: 1px dotted var(--bone);
+      pointer-events: none;
+      display: none;
+      z-index: 3;
+    }
+
+    #win {
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 340px;
+    }
+    #win .w95-x:hover { color: #ff4d6d; }
+    .ban-body { padding: 18px 18px 14px; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+    .frame {
+      border: 2px solid;
+      border-color: #000 #5a4048 #5a4048 #000; /* sunken */
+      background: #000;
+      line-height: 0;
+    }
+    #img { width: 200px; height: 196px; image-rendering: pixelated; display: block; }
+    #img.dip { filter: brightness(0.55); }
+    #verdict {
+      margin: 0;
+      min-height: 3em;
+      text-align: center;
+      color: #efe6cf;
+      letter-spacing: 0.08em;
+      line-height: 1.6;
+    }
+    #verdict .cur { color: var(--pink); animation: blink 1s infinite steps(1); }
+
+    .status {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin: 0 2px 2px;
+      padding: 3px 6px;
+      border: 1px solid;
+      border-color: #000 #5a4048 #5a4048 #000;
+      font-size: 11px;
+      color: var(--ash);
+    }
+    #stat { flex: 1; white-space: nowrap; overflow: hidden; }
+    /* win95 progress bar: chunky blocks */
+    .bar { width: 110px; height: 12px; padding: 1px; border: 1px solid; border-color: #000 #5a4048 #5a4048 #000; }
+    #fill {
+      height: 100%;
+      width: 0;
+      background: repeating-linear-gradient(90deg, #7a3e4f 0 7px, transparent 7px 9px);
+    }
+  </style>
+</head>
+<body>
+  <div id="zoom"></div>
+
+  <div id="win" class="w95" role="alertdialog" aria-labelledby="winTitle" aria-describedby="verdict" hidden>
+    <div class="w95-title"><span id="winTitle">verdict.exe</span><button class="w95-x" id="close" aria-label="close and return to the login">×</button></div>
+    <div class="ban-body">
+      <div class="frame"><canvas id="img" width="200" height="196"></canvas></div>
+      <p id="verdict" aria-live="polite"></p>
+    </div>
+    <div class="status"><span id="stat">waiting for the wired…</span><div class="bar"><div id="fill"></div></div></div>
+  </div>
+
+  <script src="/static/js/clicks.js"></script>
+  <script>
+  (() => {
+    const $ = id => document.getElementById(id);
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const VERDICT = 'you have been led astray by impure thoughts';
+
+    // ── polar: fades in and stays ──
+    const song = new Audio('/media/polar.mp3');
+    song.loop = true;
+    song.volume = 0;
+    const target = 0.6 * Math.max(0, Math.min(100, +(localStorage.getItem('wired.vol') ?? 70))) / 100;
+    const fadeIn = () => {
+      const t0 = performance.now();
+      const step = () => {
+        song.volume = Math.min(target, ((performance.now() - t0) / 5000) * target);
+        if (song.volume < target) requestAnimationFrame(step);
+      };
+      step();
+    };
+    song.play().then(fadeIn).catch(() => {
+      // autoplay blocked (or the file is missing): try again on the first interaction
+      const once = () => { song.play().then(fadeIn).catch(() => {}); removeEventListener('pointerdown', once); removeEventListener('keydown', once); };
+      addEventListener('pointerdown', once);
+      addEventListener('keydown', once);
+    });
+
+    // ── the window opens like 1995: a dotted outline that grows from the centre ──
+    async function openWindow() {
+      const win = $('win');
+      win.hidden = false;
+      const r = win.getBoundingClientRect();
+      win.style.visibility = 'hidden';
+      const z = $('zoom');
+      z.style.display = 'block';
+      const cx = innerWidth / 2, cy = innerHeight / 2;
+      for (let i = 1; i <= 9; i++) {
+        const w = (r.width * i) / 9, h = (r.height * i) / 9;
+        Object.assign(z.style, { left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px` });
+        await sleep(45);
+      }
+      z.style.display = 'none';
+      win.style.visibility = 'visible';
+    }
+
+    // ── the picture arrives like a progressive image on a bad modem ──
+    // several passes, each one sharper, each one scanning top to bottom
+    async function receiveImage() {
+      const cv = $('img'), g = cv.getContext('2d');
+      g.imageSmoothingEnabled = false;
+      g.fillStyle = '#000';
+      g.fillRect(0, 0, cv.width, cv.height);
+      const img = new Image();
+      img.src = '/media/doom.jpg';
+      await img.decode().catch(() => {});
+      const passes = [{ b: 20, ms: 1500 }, { b: 10, ms: 1300 }, { b: 5, ms: 1100 }, { b: 2, ms: 900 }, { b: 1, ms: 800 }];
+      const total = passes.reduce((n, p) => n + p.ms, 0);
+      let done = 0;
+      for (const { b, ms } of passes) {
+        const lw = Math.ceil(cv.width / b), lh = Math.ceil(cv.height / b);
+        const low = document.createElement('canvas');
+        low.width = lw;
+        low.height = lh;
+        low.getContext('2d').drawImage(img, 0, 0, lw, lh);
+        const steps = lh, wait = ms / steps;
+        for (let row = 0; row < steps; row++) {
+          // one band of this pass, blown up to its block size
+          g.drawImage(low, 0, row, lw, 1, 0, row * b, lw * b, b);
+          done += wait;
+          const pct = Math.min(100, Math.round((done / total) * 100));
+          $('fill').style.width = `${pct}%`;
+          $('stat').textContent = `receiving doom.jpg — ${pct}%`;
+          // the line stutters now and then
+          await sleep(Math.random() < 0.06 ? wait * 6 : wait);
+        }
+      }
+      $('fill').style.width = '100%';
+      $('stat').textContent = 'transmission complete.';
+    }
+
+    // ── the verdict, typed slowly ──
+    async function typeVerdict() {
+      const p = $('verdict');
+      const cur = Object.assign(document.createElement('span'), { className: 'cur', textContent: '_' });
+      const txt = document.createTextNode('');
+      p.append(txt, cur);
+      for (const ch of VERDICT) {
+        txt.data += ch;
+        await sleep(ch === ' ' ? 160 : 70 + Math.random() * 90);
+      }
+    }
+
+    // × closes the window the 1995 way (the dotted outline shrinks back into the centre), then back to the login
+    let closing = false;
+    async function closeWindow() {
+      if (closing) return;
+      closing = true;
+      const win = $('win');
+      const r = win.getBoundingClientRect();
+      win.style.visibility = 'hidden';
+      const z = $('zoom');
+      z.style.display = 'block';
+      const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+      const v0 = song.volume;
+      for (let i = 8; i >= 0; i--) {
+        const w = (r.width * i) / 9, h = (r.height * i) / 9;
+        Object.assign(z.style, { left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px` });
+        song.volume = (v0 * i) / 9;
+        await sleep(45);
+      }
+      z.style.display = 'none';
+      song.pause();
+      await sleep(500); // a breath of darkness
+      location.href = '/login';
+    }
+    $('close').addEventListener('click', closeWindow);
+
+    // the picture dims for an instant now and then, like failing power
+    function flicker() {
+      setTimeout(async () => {
+        $('img').classList.add('dip');
+        await sleep(60 + Math.random() * 80);
+        $('img').classList.remove('dip');
+        flicker();
+      }, 2500 + Math.random() * 6000);
+    }
+
+    (async () => {
+      await sleep(900);         // darkness first
+      await openWindow();
+      await sleep(500);
+      await receiveImage();
+      await sleep(900);
+      await typeVerdict();
+      flicker();
+    })();
+  })();
+  </script>
+</body>
+</html>

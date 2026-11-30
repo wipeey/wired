@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en" data-ambience-src="/media/corridors.mp3" data-ambience-level="0.045">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WIRED :: logon</title>
+  <link rel="stylesheet" href="/static/css/wired.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 8 8%27 shape-rendering=%27crispEdges%27%3E%3Cpath fill=%27%23d6708b%27 d=%27M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1z%27/%3E%3Cpath fill=%27%23000%27 d=%27M3 2h2v1h1v2H5v1H3V5H2V3h1z%27/%3E%3C/svg%3E">
+  <style>
+    /* ── logon, deep under the wired: dark water, cold light ── */
+    :root {
+      --abyss: #01030b;
+      --deep: #04102a;
+      --tide: #0a2552;
+      --ice: #c9f4ff;
+      --cyan: #49d2ff;
+      --cyan-dim: rgba(73, 210, 255, 0.35);
+      --mag: #ff4f9a;
+      --dial: min(84vmin, 740px);
+    }
+    html, body { background: var(--abyss); color: var(--ice); }
+    body { overflow: hidden; }
+    body::after { opacity: 0.5; } /* the site's scanlines, softer underwater */
+
+    /* the water: light from far above, falling into black */
+    .water {
+      position: fixed;
+      inset: 0;
+      background:
+        radial-gradient(ellipse 70% 55% at 50% 38%, rgba(16, 62, 120, 0.55), transparent 70%),
+        radial-gradient(ellipse at 50% 120%, #000 0 30%, transparent 70%),
+        linear-gradient(180deg, #071a3d 0%, var(--deep) 45%, var(--abyss) 100%);
+    }
+    /* god rays, slowly breathing */
+    .rays {
+      position: fixed;
+      inset: -20% -10% 0;
+      background: repeating-linear-gradient(100deg, transparent 0 7%, rgba(120, 200, 255, 0.05) 8% 9%, transparent 11% 17%);
+      mask-image: linear-gradient(180deg, #000 0%, transparent 75%);
+      animation: rays 14s ease-in-out infinite alternate;
+      mix-blend-mode: screen;
+    }
+    @keyframes rays { from { transform: translateX(-3%) skewX(-4deg); opacity: 0.6; } to { transform: translateX(3%) skewX(3deg); opacity: 1; } }
+    /* caustics: soft light patches drifting over everything */
+    .caustic {
+      position: fixed;
+      width: 60vmax;
+      height: 60vmax;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(80, 180, 255, 0.09), transparent 60%);
+      mix-blend-mode: screen;
+      filter: blur(10px);
+      animation: drift 22s ease-in-out infinite alternate;
+    }
+    .caustic.b { animation-duration: 31s; animation-delay: -9s; background: radial-gradient(circle, rgba(60, 230, 220, 0.06), transparent 60%); }
+    @keyframes drift { from { transform: translate(-30vw, -20vh) scale(0.9); } to { transform: translate(60vw, 50vh) scale(1.2); } }
+    #snow { position: fixed; inset: 0; width: 100%; height: 100%; }
+
+    /* Tux, dyed night blue, floating in the deep with a cold glow around him */
+    .tux {
+      position: fixed;
+      right: 6vw;
+      bottom: 8vh;
+      height: 52vh;
+      opacity: 0.5;
+      /* every colour folded into night blue: greys, then a cold sepia turned toward the deep */
+      filter: grayscale(1) sepia(1) hue-rotate(185deg) saturate(3.4) brightness(0.42) contrast(1.15)
+              drop-shadow(0 0 2px rgba(127, 227, 255, 0.85)) drop-shadow(0 0 26px rgba(73, 210, 255, 0.4));
+      animation: pgFloat 13s ease-in-out infinite;
+      pointer-events: none;
+      user-select: none;
+    }
+    .tux[hidden] { display: none; }
+    @media (max-aspect-ratio: 1/1) { .tux { opacity: 0.25; right: -10vw; } }
+    .credit { display: none; }
+    body.has-tux .credit { display: inline; }
+
+    /* the penguin, deep behind everything, breathing light */
+    .pengu {
+      display: none; /* retired: the real Tux (assets/tux.svg or tux.png) takes its place */
+      position: fixed;
+      right: 5vw;
+      bottom: -3vh;
+      height: 76vh;
+      opacity: 0.5;
+      filter: drop-shadow(0 0 18px rgba(73, 210, 255, 0.25));
+      animation: pgFloat 13s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes pgFloat { 50% { transform: translateY(-14px) rotate(-1.2deg); } }
+    .pg-eye { animation: pgBlink 7s infinite steps(1); }
+    @keyframes pgBlink { 0%, 96%, 100% { opacity: 1; } 97%, 99% { opacity: 0.1; } }
+    .pg-lights circle { animation: pgLight 3.2s ease-in-out infinite; }
+    .pg-lights circle:nth-child(2) { animation-delay: -0.6s; }
+    .pg-lights circle:nth-child(3) { animation-delay: -1.2s; }
+    .pg-lights circle:nth-child(4) { animation-delay: -1.8s; }
+    .pg-lights circle:nth-child(5) { animation-delay: -2.4s; }
+    @keyframes pgLight { 50% { opacity: 0.15; } }
+    @media (max-aspect-ratio: 1/1) { .pengu { opacity: 0.25; right: -10vw; } }
+
+    /* ── the dial, floating ── */
+    .dial {
+      position: fixed;
+      left: 50%;
+      top: 50%;
+      width: var(--dial);
+      height: var(--dial);
+      transform: translate(-50%, -50%);
+      animation: float 9s ease-in-out infinite;
+    }
+    @keyframes float { 50% { transform: translate(-50%, calc(-50% - 10px)) rotate(0.4deg); } }
+    .hud { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+    .spin-slow { transform-origin: 50% 50%; animation: spin 90s linear infinite; }
+    .spin-rev { transform-origin: 50% 50%; animation: spin 140s linear infinite reverse; }
+    .spin-fast { transform-origin: 50% 50%; animation: spin 26s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .ringtext { font: 600 3.1px "Helvetica Neue", Arial, sans-serif; letter-spacing: 1.15px; fill: rgba(201, 244, 255, 0.55); text-transform: uppercase; }
+    .ringtext tspan.hot { fill: var(--mag); }
+    .boot { animation: bootIn 1.4s steps(14) both; }
+    @keyframes bootIn { from { opacity: 0; transform: scale(0.86) rotate(-40deg); } to { opacity: 1; transform: none; } }
+
+    /* sonar pings from the centre */
+    .ping {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 40%;
+      height: 40%;
+      border: 1px solid var(--cyan);
+      border-radius: 50%;
+      transform: translate(-50%, -50%) scale(0.2);
+      opacity: 0;
+      animation: ping 5s cubic-bezier(0.2, 0.6, 0.4, 1) infinite;
+      pointer-events: none;
+    }
+    .ping.late { animation-delay: 2.5s; }
+    @keyframes ping { 0% { opacity: 0.7; transform: translate(-50%, -50%) scale(0.2); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(2.4); } }
+
+    /* the "logon" tab */
+    .tab {
+      position: absolute;
+      left: 9%;
+      top: 9%;
+      padding: 0.5em 1.1em 0.55em 0.9em;
+      font: italic 300 calc(var(--dial) * 0.036) / 1 Georgia, "Times New Roman", serif;
+      letter-spacing: 0.08em;
+      color: var(--ice);
+      background: linear-gradient(135deg, rgba(10, 37, 82, 0.95), rgba(4, 16, 42, 0.9));
+      border: 1px solid var(--cyan-dim);
+      clip-path: polygon(0 0, 100% 0, 88% 100%, 0 100%);
+      transform: rotate(-38deg);
+      transform-origin: left top;
+      box-shadow: inset 0 0 18px rgba(73, 210, 255, 0.15);
+    }
+    .tab b { color: var(--mag); font-weight: 300; }
+
+    /* ── the core: question, what you type, the line, the request ── */
+    .core {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 64%;
+      transform: translate(-50%, -54%);
+      text-align: center;
+    }
+    /* だれ？ — hollow letters, lit from inside, with a deep blue echo */
+    .who {
+      position: relative;
+      display: inline-block;
+      min-height: 1.1em;
+      font: 200 calc(var(--dial) * 0.085) / 1.1 "Noto Sans JP", "Hiragino Sans", "Yu Gothic", "Noto Sans CJK JP", sans-serif;
+      letter-spacing: 0.18em;
+      color: transparent;
+      -webkit-text-stroke: 1px rgba(201, 244, 255, 0.9);
+      text-shadow: 0 0 14px rgba(73, 210, 255, 0.55);
+    }
+    .who::before {
+      content: attr(data-t);
+      position: absolute;
+      inset: 0;
+      color: rgba(40, 110, 220, 0.55);
+      -webkit-text-stroke: 0;
+      transform: translate(4px, 4px);
+      filter: blur(1px);
+      z-index: -1;
+    }
+
+    /* what you type: tall, thin, glowing like a lamp under water */
+    .typed {
+      display: flex;
+      justify-content: center;
+      align-items: flex-end;
+      min-height: calc(var(--dial) * 0.13);
+      margin-top: calc(var(--dial) * 0.01);
+      font: 300 calc(var(--dial) * 0.06) / 1 "DejaVu Sans Mono", "Courier New", monospace;
+      color: #dff9ff;
+      letter-spacing: 0.06em;
+      text-shadow: 0 0 6px var(--cyan), 0 0 22px rgba(73, 210, 255, 0.6), 0 0 44px rgba(40, 120, 255, 0.35);
+      white-space: pre;
+    }
+    .typed .ch { display: inline-block; transform-origin: 50% 100%; transform: scaleY(1.75); animation: chIn 0.32s steps(5) both; }
+    @keyframes chIn {
+      0% { opacity: 0; transform: scaleY(3.2) translateY(-6px); filter: blur(3px); text-shadow: -7px 0 var(--mag), 7px 0 #2ee6ff; }
+      40% { opacity: 1; transform: scaleY(1.2); filter: none; text-shadow: -3px 0 var(--mag), 3px 0 #2ee6ff; }
+      70% { transform: scaleY(1.95); }
+      100% { transform: scaleY(1.75); }
+    }
+    .typed .ch.out { animation: chOut 0.16s steps(4) forwards; }
+    @keyframes chOut { to { opacity: 0; transform: scaleY(0.1) translateY(10px); filter: blur(2px); } }
+    .cur {
+      display: inline-block;
+      width: 0.55em;
+      height: 0.95em;
+      margin-left: 0.25em;
+      border: 1.5px solid var(--cyan);
+      background: rgba(73, 210, 255, 0.18);
+      box-shadow: 0 0 12px var(--cyan), inset 0 0 8px rgba(73, 210, 255, 0.6);
+      animation: breathe 1.4s ease-in-out infinite;
+    }
+    @keyframes breathe { 50% { opacity: 0.25; box-shadow: 0 0 2px var(--cyan); } }
+
+    /* a single cold line, with a spark running along it */
+    .rule {
+      position: relative;
+      height: 1px;
+      margin: calc(var(--dial) * 0.028) 0 calc(var(--dial) * 0.03);
+      background: linear-gradient(90deg, transparent, rgba(73, 210, 255, 0.9) 20%, rgba(201, 244, 255, 1) 50%, rgba(73, 210, 255, 0.9) 80%, transparent);
+      box-shadow: 0 0 8px rgba(73, 210, 255, 0.6);
+    }
+    .rule::after {
+      content: "";
+      position: absolute;
+      top: -2px;
+      width: 40px;
+      height: 5px;
+      border-radius: 50%;
+      background: radial-gradient(#fff, rgba(73, 210, 255, 0));
+      animation: spark 3.6s ease-in-out infinite;
+    }
+    @keyframes spark { from { left: 0; } to { left: calc(100% - 40px); } }
+
+    /* Enter ID — italic serif, ice into blue, and its reflection on the water below */
+    .ask, .ask-refl {
+      font: italic 400 calc(var(--dial) * 0.072) / 1 Georgia, "Times New Roman", serif;
+      letter-spacing: 0.03em;
+      background: linear-gradient(180deg, #f2fdff 10%, #7fd8ff 60%, #2c6fe0 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+      min-height: 1.05em;
+    }
+    .ask { filter: drop-shadow(0 0 10px rgba(73, 210, 255, 0.35)); }
+    .ask-refl {
+      transform: scaleY(-0.7);
+      transform-origin: top;
+      opacity: 0.22;
+      margin-top: 2px;
+      mask-image: linear-gradient(180deg, transparent 10%, #000 100%);
+      filter: blur(1.5px);
+      animation: ripple 4s ease-in-out infinite;
+      pointer-events: none;
+    }
+    @keyframes ripple { 50% { transform: scaleY(-0.7) skewX(6deg) translateX(4px); } }
+    .ask.flick { animation: flick 0.5s steps(5); }
+    @keyframes flick { 0%, 40% { opacity: 0; } 20%, 60%, 100% { opacity: 1; } }
+    .core.shake { animation: shake 0.32s steps(6); }
+    @keyframes shake { 25% { margin-left: -8px; } 50% { margin-left: 7px; } 75% { margin-left: -4px; } }
+
+    .hint {
+      margin-top: calc(var(--dial) * 0.01);
+      font: 600 9px / 1.6 "Helvetica Neue", Arial, sans-serif;
+      text-transform: uppercase;
+      letter-spacing: 0.32em;
+      color: rgba(127, 216, 255, 0.5);
+      min-height: 1.6em;
+    }
+
+    /* ── instruments at the edges ── */
+    .label {
+      position: fixed;
+      font: 600 9px / 1.7 "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.3em;
+      text-transform: uppercase;
+      color: rgba(127, 216, 255, 0.45);
+    }
+    .label b { color: var(--ice); font-weight: 600; }
+    .label.tl { top: 18px; left: 22px; }
+    .label.bl { bottom: 18px; left: 22px; }
+    .label.br { bottom: 18px; right: 22px; text-align: right; }
+    .vert {
+      position: fixed;
+      left: 3vw;
+      top: 50%;
+      transform: translateY(-50%);
+      writing-mode: vertical-rl;
+      white-space: nowrap;
+      font: 200 calc(var(--dial) * 0.07) / 1 "Noto Sans JP", "Hiragino Sans", "Noto Sans CJK JP", sans-serif;
+      letter-spacing: 0.4em;
+      color: transparent;
+      -webkit-text-stroke: 1px rgba(73, 210, 255, 0.18);
+      user-select: none;
+    }
+    .corner { position: fixed; top: 14px; right: 18px; z-index: 6; }
+    .corner .vol-val { color: rgba(127, 216, 255, 0.6); }
+
+    /* the real fields stay in the page (focus, autofill, screen readers) but out of sight */
+    .sr { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; clip-path: inset(50%); }
+  </style>
+</head>
+<body>
+  <div class="water"></div>
+  <div class="rays"></div>
+  <div class="caustic"></div>
+  <div class="caustic b"></div>
+  <canvas id="snow" aria-hidden="true"></canvas>
+
+  <!-- the real Tux, when assets/tux.svg (or tux.png) is there: tinted into the night water -->
+  <img class="tux" id="tux" alt="" aria-hidden="true" hidden>
+  <!-- otherwise: an abyssal penguin (an original drawing), drifting behind the dial -->
+  <svg class="pengu" viewBox="0 0 200 400" aria-hidden="true">
+    <defs>
+      <linearGradient id="pgBody" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#0c2a5c" />
+        <stop offset="100%" stop-color="#030a1c" />
+      </linearGradient>
+      <linearGradient id="pgBelly" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1b4f8f" stop-opacity="0.9" />
+        <stop offset="100%" stop-color="#0a2148" stop-opacity="0.6" />
+      </linearGradient>
+      <filter id="pgGlow" x="-30%" y="-30%" width="160%" height="160%">
+        <feGaussianBlur stdDeviation="3" result="b" />
+        <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
+      </filter>
+    </defs>
+    <g stroke="#49d2ff" stroke-width="1.4" stroke-linejoin="round" filter="url(#pgGlow)">
+      <!-- body, head and beak, in profile, looking left -->
+      <path fill="url(#pgBody)" d="M118 34 C140 34 152 52 150 74 C149 88 142 98 146 112 C162 150 176 200 172 262 C168 318 146 360 112 372 C84 380 58 366 48 336 C36 300 40 246 54 200 C62 172 76 150 84 126 C88 112 84 100 76 92 L50 86 L76 79 C80 58 96 34 118 34 Z" />
+      <!-- the paler front -->
+      <path fill="url(#pgBelly)" stroke-opacity="0.5" d="M84 132 C70 172 60 220 62 270 C64 320 84 354 112 358 C132 350 146 320 148 272 C150 226 138 180 122 150 C112 134 98 126 84 132 Z" />
+      <!-- the wing, held close -->
+      <path fill="#061536" d="M140 148 C164 180 172 224 160 270 C152 238 142 206 128 180 C130 168 134 156 140 148 Z" />
+      <!-- feet -->
+      <path fill="#061536" d="M80 368 C88 380 104 382 116 376 M104 374 C114 386 132 386 140 378" />
+    </g>
+    <!-- a cold eye, and a few lights along the body -->
+    <circle class="pg-eye" cx="104" cy="66" r="4.2" fill="#c9f4ff" />
+    <g class="pg-lights" fill="#7fe3ff">
+      <circle cx="160" cy="196" r="1.6" /><circle cx="166" cy="226" r="1.3" /><circle cx="164" cy="258" r="1.6" />
+      <circle cx="150" cy="300" r="1.2" /><circle cx="138" cy="330" r="1.5" />
+    </g>
+  </svg>
+
+  <div class="vert" aria-hidden="true">ワイヤード</div>
+  <div class="label tl" aria-hidden="true">depth <b id="depth">0347</b> m<br>signal <b id="sig">-62</b> db</div>
+  <div class="label bl">accounts are issued, not created<br>node <b id="node">--</b> · <b id="clock">--:--:--</b></div>
+  <div class="label br" aria-hidden="true">present day<br>present time<span class="credit"><br>tux · larry ewing &amp; the gimp</span></div>
+
+  <div class="dial">
+    <svg class="hud boot" viewBox="0 0 100 100" aria-hidden="true">
+      <defs>
+        <path id="orbit" d="M50,50 m-44,0 a44,44 0 1,1 88,0 a44,44 0 1,1 -88,0" />
+        <radialGradient id="glass" cx="50%" cy="45%" r="55%">
+          <stop offset="0%" stop-color="#0d2a5a" stop-opacity="0.85" />
+          <stop offset="70%" stop-color="#061433" stop-opacity="0.92" />
+          <stop offset="100%" stop-color="#020817" stop-opacity="0.96" />
+        </radialGradient>
+      </defs>
+      <!-- the thick ring and its glass -->
+      <circle cx="50" cy="50" r="40" fill="url(#glass)" />
+      <circle cx="50" cy="50" r="42.5" fill="none" stroke="#071a3d" stroke-width="5" />
+      <circle cx="50" cy="50" r="40" fill="none" stroke="rgba(73,210,255,0.55)" stroke-width="0.25" />
+      <circle cx="50" cy="50" r="45" fill="none" stroke="rgba(73,210,255,0.4)" stroke-width="0.2" />
+      <!-- instrument rings turning at their own speed -->
+      <g class="spin-slow"><circle cx="50" cy="50" r="47.5" fill="none" stroke="rgba(73,210,255,0.35)" stroke-width="0.35" stroke-dasharray="0.4 1.6" /></g>
+      <g class="spin-rev"><circle cx="50" cy="50" r="49.3" fill="none" stroke="rgba(201,244,255,0.25)" stroke-width="0.2" stroke-dasharray="12 3 2 3" /></g>
+      <g class="spin-fast"><path d="M50,4.5 A45.5,45.5 0 0,1 82,17.8" fill="none" stroke="#49d2ff" stroke-width="0.6" stroke-linecap="round" /></g>
+      <!-- words travelling around the dial -->
+      <g class="spin-rev">
+        <text class="ringtext"><textPath href="#orbit">present day · present time · <tspan class="hot">wired</tspan> · no matter where you are, everyone is always connected · protocol 7 · layer 07 · close the world, open the next ·</textPath></text>
+      </g>
+      <!-- ticks -->
+      <g stroke="rgba(73,210,255,0.5)" stroke-width="0.3">
+        <line x1="50" y1="8.6" x2="50" y2="10.6" /><line x1="50" y1="89.4" x2="50" y2="91.4" />
+        <line x1="8.6" y1="50" x2="10.6" y2="50" /><line x1="89.4" y1="50" x2="91.4" y2="50" />
+      </g>
+    </svg>
+    <div class="ping"></div>
+    <div class="ping late"></div>
+    <div class="tab"><b>l</b>ogon</div>
+
+    <form method="post" action="/login" autocomplete="off" id="form" class="core">
+      <div class="who" id="who" aria-hidden="true"></div>
+      <div class="typed" id="typed" aria-hidden="true"><span class="cur" id="cur"></span></div>
+      <div class="rule"></div>
+      <div class="ask" id="ask" aria-live="polite"></div>
+      <div class="ask-refl" id="askRefl" aria-hidden="true"></div>
+      <p class="hint" id="hint"></p>
+      <label class="sr" for="u">enter id</label>
+      <input class="sr" id="u" name="username" required spellcheck="false" autocapitalize="off" autocomplete="off" data-lpignore="true" data-1p-ignore readonly maxlength="20">
+      <label class="sr" for="p">password</label>
+      <input class="sr" id="p" name="password" type="password" required autocomplete="new-password" data-lpignore="true" data-1p-ignore readonly maxlength="64">
+    </form>
+  </div>
+
+  <div class="corner" data-volume></div>
+  <!-- warm the cache so the startup sound is instant after login -->
+  <audio src="/media/startup.mp3" preload="auto" hidden></audio>
+
+  <script src="/static/js/icons.js"></script>
+  <script src="/static/js/volume.js"></script>
+  <script src="/static/js/clicks.js"></script>
+  <script src="/static/js/ambience.js"></script>
+  <script src="/static/js/cursed.js"></script>
+  <script>
+  (() => {
+    const $ = id => document.getElementById(id);
+    const sleep = ms => new Promise(r => setTimeout(r, ms));
+    const u = $('u'), p = $('p'), typed = $('typed'), cur = $('cur');
+    let step = 'id';       // id → pw → sending
+    let ready = false, earlyEnter = false;
+
+    // what the screen shows is redrawn from the field: keep the common start, rebuild the rest
+    let shown = '';
+    function sync() {
+      if (!ready) return;
+      const field = step === 'pw' ? p : u;
+      const want = step === 'pw' ? '•'.repeat(Math.min(24, [...p.value].length)) : u.value;
+      const a = [...shown], b = [...want];
+      let i = 0;
+      while (i < a.length && i < b.length && a[i] === b[i]) i++;
+      const spans = [...typed.querySelectorAll('.ch:not(.out)')];
+      for (let k = spans.length - 1; k >= i; k--) {
+        const s = spans[k];
+        s.classList.add('out');
+        setTimeout(() => s.remove(), 160);
+      }
+      for (let k = i; k < b.length; k++) {
+        const s = Object.assign(document.createElement('span'), { className: 'ch', textContent: b[k] });
+        typed.insertBefore(s, cur);
+      }
+      shown = want;
+      // the caret always lives at the end, where the cursor is drawn
+      const end = field.value.length;
+      if (document.activeElement === field) field.setSelectionRange(end, end);
+    }
+    function clearTyped() {
+      typed.querySelectorAll('.ch').forEach(s => s.remove());
+      shown = '';
+    }
+
+    // the question and the request, written one letter at a time
+    async function write(el, text, delay = 70, also) {
+      el.textContent = '';
+      if (also) also.textContent = '';
+      el.dataset.t = '';
+      for (const ch of text) {
+        el.textContent += ch;
+        el.dataset.t = el.textContent;
+        if (also) also.textContent = el.textContent;
+        await sleep(delay + Math.random() * delay * 0.5);
+      }
+    }
+    function flick(el) { el.classList.remove('flick'); void el.offsetWidth; el.classList.add('flick'); }
+    function shake() { const c = $('form'); c.classList.remove('shake'); void c.offsetWidth; c.classList.add('shake'); }
+
+    async function askId() {
+      step = 'id';
+      clearTyped();
+      sync();
+      u.focus();
+      flick($('ask'));
+      await Promise.all([write($('who'), 'だれ？', 130), write($('ask'), 'Enter ID', 65, $('askRefl'))]);
+      $('hint').textContent = 'type your id · enter';
+    }
+    async function askPassword() {
+      step = 'pw';
+      clearTyped();
+      p.focus();
+      sync();
+      flick($('ask'));
+      await Promise.all([write($('who'), 'あいことば？', 95), write($('ask'), 'Password', 65, $('askRefl'))]);
+      $('hint').textContent = 'enter to dive · backspace on an empty line to go back';
+    }
+    async function connect() {
+      step = 'sending';
+      cur.hidden = true;
+      $('hint').textContent = '';
+      flick($('ask'));
+      await write($('ask'), 'descending...', 55, $('askRefl'));
+      await sleep(350);
+      // sent quietly (no classic form post), so the browser has nothing to offer to remember
+      const body = new URLSearchParams({ username: u.value, password: p.value });
+      u.value = p.value = '';
+      try {
+        const r = await fetch('/login', { method: 'POST', body, credentials: 'same-origin' });
+        location.replace(r.url || '/login');
+      } catch {
+        location.replace('/denied');
+      }
+    }
+
+    // keys: no wandering caret (edits happen at the end, like the screen shows)
+    function guard(e) {
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key)) e.preventDefault();
+    }
+    u.addEventListener('keydown', e => {
+      guard(e);
+      if (e.key !== 'Enter' && !(e.key === 'Tab' && !e.shiftKey)) return;
+      e.preventDefault();
+      if (!ready) return (earlyEnter = true);
+      if (!u.value.trim()) return shake();
+      askPassword();
+    });
+    p.addEventListener('keydown', e => {
+      guard(e);
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!p.value) return shake();
+        if (!u.value.trim()) return askId();
+        connect();
+      } else if (e.key === 'Backspace' && !p.value) {
+        e.preventDefault();
+        askId();
+      }
+    });
+    u.addEventListener('input', sync);
+    p.addEventListener('input', sync);
+    ['select', 'mouseup', 'focus'].forEach(ev => [u, p].forEach(f => f.addEventListener(ev, () => {
+      const end = f.value.length;
+      setTimeout(() => f.setSelectionRange(end, end));
+    })));
+
+    // anywhere on the page puts the keyboard back on the current line
+    addEventListener('pointerdown', e => {
+      if (e.target.closest('.corner, a, button') || step === 'sending') return;
+      e.preventDefault();
+      (step === 'pw' ? p : u).focus();
+    });
+    // fields are read-only until touched: browsers don't pre-fill what they can't write into
+    [u, p].forEach(f => f.addEventListener('focus', () => f.removeAttribute('readonly'), { once: true }));
+
+    u.focus();
+    (async () => {
+      await sleep(1500); // the dial boots
+      ready = true;
+      await askId();
+      sync();
+      if (earlyEnter && u.value.trim()) askPassword();
+    })();
+
+    // ── marine snow: specks drifting in the dark, a few of them glowing ──
+    const cv = $('snow'), g = cv.getContext('2d');
+    let flakes = [];
+    function size() {
+      cv.width = innerWidth;
+      cv.height = innerHeight;
+      flakes = Array.from({ length: Math.round((innerWidth * innerHeight) / 9000) }, () => ({
+        x: Math.random() * cv.width, y: Math.random() * cv.height,
+        r: Math.random() < 0.08 ? 1.6 + Math.random() * 1.4 : 0.4 + Math.random() * 0.9,
+        v: 4 + Math.random() * 12, w: Math.random() * 6, a: 0.15 + Math.random() * 0.5,
+      }));
+    }
+    size();
+    addEventListener('resize', size);
+    let last = performance.now();
+    (function snow(t) {
+      requestAnimationFrame(snow);
+      const dt = Math.min(0.1, (t - last) / 1000);
+      last = t;
+      g.clearRect(0, 0, cv.width, cv.height);
+      for (const f of flakes) {
+        f.y += f.v * dt * (f.r > 1.5 ? -0.6 : 1); // the big glowing ones rise, the dust sinks
+        f.w += dt * 0.7;
+        if (f.y > cv.height + 4) f.y = -4;
+        if (f.y < -4) f.y = cv.height + 4;
+        const x = f.x + Math.sin(f.w) * 8;
+        if (f.r > 1.5) {
+          g.fillStyle = `rgba(120, 220, 255, ${f.a * 0.25})`;
+          g.beginPath(); g.arc(x, f.y, f.r * 4, 0, Math.PI * 2); g.fill();
+        }
+        g.fillStyle = `rgba(200, 240, 255, ${f.a})`;
+        g.beginPath(); g.arc(x, f.y, f.r, 0, Math.PI * 2); g.fill();
+      }
+    })(last);
+
+    // the real Tux if its file is there (svg first, then png); else the drawn penguin stays
+    (function findTux(srcs) {
+      if (!srcs.length) return;
+      const img = $('tux');
+      img.onload = () => {
+        img.hidden = false;
+        document.querySelector('.pengu').style.display = 'none';
+        document.body.classList.add('has-tux');
+      };
+      img.onerror = () => findTux(srcs.slice(1));
+      img.src = srcs[0];
+    })(['/media/tux.svg', '/media/tux.png']);
+
+    // instruments
+    $('node').textContent = Math.floor(Math.random() * 0xffff).toString(16).padStart(4, '0');
+    const tick = () => {
+      $('clock').textContent = new Date().toTimeString().slice(0, 8);
+      $('depth').textContent = String(340 + Math.floor(Math.random() * 14)).padStart(4, '0');
+      $('sig').textContent = String(-58 - Math.floor(Math.random() * 9));
+    };
+    tick(); setInterval(tick, 1000);
+  })();
+  </script>
+</body>
+</html>

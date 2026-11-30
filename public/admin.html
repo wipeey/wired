@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WIRED :: admin</title>
+  <link rel="stylesheet" href="/static/css/wired.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 8 8%27 shape-rendering=%27crispEdges%27%3E%3Cpath fill=%27%23d6708b%27 d=%27M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1z%27/%3E%3Cpath fill=%27%23000%27 d=%27M3 2h2v1h1v2H5v1H3V5H2V3h1z%27/%3E%3C/svg%3E">
+  <style>
+    .backdrop { background-image: url(/media/login.png); background-position: right center; opacity: 0.55; }
+    main {
+      position: relative;
+      z-index: 1;
+      max-width: 900px;
+      padding: 28px 20px 40px 8vw;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .head { display: flex; align-items: baseline; gap: 24px; }
+    .head .wordmark { font-size: 15px; letter-spacing: 0.5em; }
+    .head nav { margin-left: auto; display: flex; gap: 16px; align-items: center; }
+    .head form { display: inline; }
+
+    .panel .body { padding: 12px; }
+    #issue { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    #issue input { width: 150px; }
+    #motdForm { display: flex; gap: 12px; align-items: center; }
+    #motdText { flex: 1; }
+    #motdCount.full { color: var(--pink); }
+
+    #msg { min-height: 1.5em; margin: 0; }
+    #msg.err { color: var(--pink); }
+    #msg.ok { color: var(--bone); }
+
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left;
+      font-weight: normal;
+      color: var(--ash);
+      font-size: 11px;
+      letter-spacing: 0.12em;
+      padding: 4px 8px;
+      border-bottom: 1px dashed var(--line);
+    }
+    td { padding: 5px 8px; border-bottom: 1px dashed var(--line); vertical-align: baseline; }
+    tr:last-child td { border-bottom: none; }
+    td.admin { color: var(--pink); }
+    td.admin::before { content: "◈ "; }
+    td.actions { text-align: right; white-space: nowrap; }
+    td.actions button { margin-left: 8px; font-size: 12px; }
+    .on { color: var(--pink); }
+    .modlog { list-style: none; margin: 0; padding: 8px 12px; max-height: 260px; overflow-y: auto; font-size: 12px; }
+    .modlog li { display: grid; grid-template-columns: 128px 1fr; gap: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+    .modlog li:last-child { border-bottom: none; }
+    .modlog time { color: var(--ash); }
+    .modlog .who { color: var(--pink); }
+    .modlog .act { color: #efe6cf; }
+    .modlog .act.ban, .modlog .act.erase, .modlog .act.delete { color: #ff4d6d; }
+    .modlog .detail { color: var(--ash); font-style: italic; overflow-wrap: anywhere; }
+    .modlog .empty { display: block; color: var(--ash); }
+    td.banned { color: #ff4d6d; letter-spacing: 0.1em; }
+    tr.banned td:first-child { text-decoration: line-through; text-decoration-color: #ff4d6d; }
+    .off { color: var(--ash); }
+  </style>
+</head>
+<body>
+  <div class="backdrop"></div>
+  <main>
+    <div class="head">
+      <h1 class="wordmark">WIRED</h1>
+      <span class="whisper">layer 07 &middot; administration</span>
+      <nav>
+        <span data-volume></span>
+        <a class="btn" href="/chat">chat</a>
+        <form method="post" action="/logout"><button>disconnect</button></form>
+      </nav>
+    </div>
+
+    <section class="panel">
+      <header><span><i class="ico" data-icon="key"></i>&nbsp; issue an account</span><span>no one enters uninvited</span></header>
+      <div class="body">
+        <form id="issue" autocomplete="off">
+          <input name="username" placeholder="name" required spellcheck="false">
+          <input name="password" type="password" placeholder="password" required autocomplete="new-password">
+          <select name="role">
+            <option value="user">user</option>
+            <option value="admin">admin</option>
+          </select>
+          <button>issue</button>
+        </form>
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><span><i class="ico" data-icon="bell"></i>&nbsp; message of the day</span><span id="motdCount">0/64</span></header>
+      <div class="body">
+        <form id="motdForm" autocomplete="off">
+          <input id="motdText" maxlength="64" placeholder="what the wired whispers today" spellcheck="false">
+          <button>set</button>
+          <button type="button" id="motdClear">clear</button>
+        </form>
+      </div>
+    </section>
+
+    <p id="msg" class="whisper" role="status"></p>
+
+    <section class="panel">
+      <header><span><i class="ico" data-icon="folder"></i>&nbsp; registry</span><span id="total">--</span></header>
+      <table>
+        <thead><tr><th>name</th><th>state</th><th>since</th><th></th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <header><span><i class="ico" data-icon="stop"></i>&nbsp; moderation log</span><span id="logCount">--</span></header>
+      <ol id="modlog" class="modlog"></ol>
+    </section>
+
+    <p class="whisper">the default account is admin:admin &mdash; change its password.</p>
+  </main>
+
+  <script src="/static/js/icons.js"></script>
+  <script src="/static/js/volume.js"></script>
+  <script src="/static/js/clicks.js"></script>
+  <script src="/static/js/ambience.js"></script>
+  <script src="/static/js/cursed.js"></script>
+  <script src="/static/js/admin.js"></script>
+</body>
+</html>
