@@ -1,22 +1,36 @@
 #!/usr/bin/env bash
-# WIRED — serve the chat on your own domain name (any registrar), with an automatic https certificate.
+# WIRED — serve the chat on a domain name, with an automatic https certificate.
+# A real domain (not a bare IP) also lets more YouTube videos play in the jam: YouTube refuses
+# many embeds on pages served from an IP address.
 # The server's bare IP keeps working as a redirect to the domain, so old links don't break.
 #
-# usage:  sudo ./deploy/setup-domain.sh <domain>            e.g. wired.example.com
-#         sudo ./deploy/setup-domain.sh <domain> --force    skip the DNS check
+# usage:
+#   free domain (DuckDNS — log in at https://www.duckdns.org, create a subdomain, copy the token):
+#     sudo ./deploy/setup-domain.sh <name>.duckdns.org <duckdns-token>
+#   your own domain (any registrar; first create an A record <domain> → this server's IPv4,
+#   and no AAAA record unless it points to this server's IPv6):
+#     sudo ./deploy/setup-domain.sh <domain>
+#   add --force at the end to skip the DNS check.
 #
-# Before running:
-#   1. at your registrar, create an A record:  <domain> → this server's public IPv4
-#      (and an AAAA record → its IPv6, or none at all: a wrong AAAA breaks the certificate)
-#   2. wait until it resolves (a few minutes, sometimes more): getent ahostsv4 <domain>
-#   3. setup-https.sh has been run once (it installs Caddy and the wired service)
+# setup-https.sh must have been run once before (it installs Caddy and the wired service).
 set -euo pipefail
 
-DOMAIN="${1:-}"
-FORCE="${2:-}"
+DOMAIN="${1:-}"; shift || true
+TOKEN=""; FORCE=""
+for a in "$@"; do
+  if [[ "$a" == --force ]]; then FORCE=--force; else TOKEN="$a"; fi
+done
 DOMAIN="${DOMAIN,,}"; DOMAIN="${DOMAIN#https://}"; DOMAIN="${DOMAIN#http://}"; DOMAIN="${DOMAIN%%/*}"
 if [[ ! "$DOMAIN" =~ ^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$ ]]; then
-  echo "usage: sudo $0 <domain> [--force]" >&2
+  echo "usage: sudo $0 <name>.duckdns.org <duckdns-token>   or   sudo $0 <domain>   [--force]" >&2
+  exit 1
+fi
+if [[ -n "$TOKEN" && "$DOMAIN" != *.duckdns.org ]]; then
+  echo "a token only makes sense with a .duckdns.org domain" >&2
+  exit 1
+fi
+if [[ "$DOMAIN" == *.duckdns.org && -z "$TOKEN" && ! -f /etc/wired-duckdns.env ]]; then
+  echo "a DuckDNS domain needs its token: sudo $0 $DOMAIN <duckdns-token>" >&2
   exit 1
 fi
 [[ $EUID -eq 0 ]] || { echo "run it with sudo" >&2; exit 1; }
@@ -27,8 +41,51 @@ PUBLIC_IP="$(curl -4 -fsS --max-time 10 https://api.ipify.org)"
 echo "· domain   $DOMAIN"
 echo "· server   $PUBLIC_IP"
 
-# 1. the domain must point here, or Let's Encrypt fails (and too many failures get rate-limited)
-RESOLVED="$(getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u | tr '\n' ' ')"
+# 1a. DuckDNS: point the subdomain at this server, and keep it pointed (every 5 minutes, in case the IP changes)
+if [[ "$DOMAIN" == *.duckdns.org ]]; then
+  SUB="${DOMAIN%.duckdns.org}"
+  if [[ -n "$TOKEN" ]]; then
+    install -m 600 /dev/null /etc/wired-duckdns.env
+    printf 'DUCKDNS_DOMAIN=%s\nDUCKDNS_TOKEN=%s\n' "$SUB" "$TOKEN" > /etc/wired-duckdns.env
+  fi
+  cat > /etc/systemd/system/wired-duckdns.service <<'EOF'
+[Unit]
+Description=WIRED - update DuckDNS with the current public IP
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/wired-duckdns.env
+ExecStart=/bin/sh -c 'curl -fsS "https://www.duckdns.org/update?domains=${DUCKDNS_DOMAIN}&token=${DUCKDNS_TOKEN}&ip=" | grep -q OK'
+EOF
+  cat > /etc/systemd/system/wired-duckdns.timer <<'EOF'
+[Unit]
+Description=WIRED - update DuckDNS every 5 minutes
+
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target
+EOF
+  systemctl daemon-reload
+  if ! systemctl start wired-duckdns.service; then
+    echo "! DuckDNS refused the update: check the subdomain ($SUB) and the token" >&2
+    exit 1
+  fi
+  systemctl enable --now wired-duckdns.timer >/dev/null 2>&1
+  echo "· duckdns  $DOMAIN → $PUBLIC_IP"
+fi
+
+# 1b. the domain must point here, or Let's Encrypt fails (and too many failures get rate-limited)
+resolved() { getent ahostsv4 "$DOMAIN" | awk '{print $1}' | sort -u | tr '\n' ' '; }
+RESOLVED="$(resolved)"
+for _ in $(seq 1 12); do   # a fresh record can take a moment to show up
+  [[ " $RESOLVED " == *" $PUBLIC_IP "* ]] && break
+  sleep 5; RESOLVED="$(resolved)"
+done
 if [[ " $RESOLVED " != *" $PUBLIC_IP "* ]]; then
   echo "! $DOMAIN resolves to: ${RESOLVED:-nothing}" >&2
   echo "  it must have an A record → $PUBLIC_IP (wait for DNS, or pass --force)" >&2
@@ -65,8 +122,8 @@ if ! caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null
   exit 1
 fi
 
-# 3. a DuckDNS updater from setup-https.sh would be pointless now (but harmless): turn it off
-if systemctl is-enabled --quiet wired-duckdns.timer 2>/dev/null; then
+# 3. a DuckDNS updater left from another domain would now point the wrong name: turn it off
+if [[ "$DOMAIN" != *.duckdns.org ]] && systemctl is-enabled --quiet wired-duckdns.timer 2>/dev/null; then
   systemctl disable --now wired-duckdns.timer && echo "· duckdns  updater turned off"
 fi
 
