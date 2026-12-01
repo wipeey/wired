@@ -586,26 +586,6 @@ html[data-theme="mono"]     { --pink: #e8e8e8; --pink-dim: #777; --bone: #cfcfcf
 .pfp.sm { width: 22px; height: 22px; }
 .set-status { display: flex; gap: 8px; } .set-status input { flex: 1; }
 
-/* ── voice channels ── */
-.vc { display: grid; gap: 10px; font-size: 12px; max-height: calc(100vh - 190px); overflow-y: auto; padding-right: 4px; }
-.vc-lead { margin: 0; opacity: 0.7; }
-.vc-list { display: grid; gap: 8px; }
-.vc-empty { margin: 0; opacity: 0.6; font-style: italic; }
-.vc-row { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--line, #2a3a5a); background: rgba(255, 255, 255, 0.03); }
-.vc-row.here { border-color: var(--accent, #49d2ff); background: rgba(73, 210, 255, 0.07); }
-.vc-head { display: flex; align-items: baseline; gap: 8px; }
-.vc-name { letter-spacing: 0.06em; }
-.vc-meta { margin-left: auto; opacity: 0.6; font-size: 11px; }
-.vc-people { display: flex; flex-wrap: wrap; gap: 6px 10px; min-height: 4px; }
-.vc-person { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; }
-.vc-person .pfp { width: 20px; height: 20px; }
-.vc-btns { display: flex; gap: 8px; justify-content: flex-end; }
-.vc-h { margin: 4px 0 0; text-transform: uppercase; letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; }
-.vc-new { display: grid; grid-template-columns: 1fr 1fr auto; gap: 8px; }
-.vc-new input, .vc-pw input { min-width: 0; }
-.vc-err { margin: 0; color: #ff7a90; min-height: 1em; }
-.vc-pw { display: grid; gap: 8px; }
-
 /* ── settings: devices, call buttons ── */
 .set-dev { display: grid; gap: 6px; justify-items: start; }
 .set-select { width: 100%; padding: 5px 6px; color: inherit; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line, #3a2a30); font: inherit; }

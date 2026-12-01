@@ -1,12 +1,17 @@
-// WIRED — voice channels: a window listing the persistent voice rooms, with a form to open your own (optionally locked).
-// WChannels.init(socket, calls, { flash, me }) · WChannels.open()
+// WIRED — voice channels, TeamSpeak-style: a "voice" tab in the side panel with the channel tree (people listed under
+// each channel), double-click (or ›) to drop in, + to open your own, optionally locked with a password.
+// WChannels.init(socket, calls, { flash, me, admin, repaint, showTab }) · renderList() · count() · open()
 window.WChannels = (() => {
   const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
   const chans = new Map(); // id → { id, name, owner, locked, members }
-  let socket, calls, host = {}, me = '', isAdmin = false, win = null, listEl = null, errEl = null;
+  let socket, calls, host = {}, me = '', isAdmin = false;
+  let creating = false, errText = '';
 
   const mine = ch => ch.members.includes(me);
+  const repaint = () => host.repaint?.();
+
   function join(ch) {
+    if (mine(ch)) return;
     if (calls.busy) return host.flash?.('hang up your current call first');
     const go = pw => calls.joinChannel(ch.id, ch.name, pw);
     if (!ch.locked || ch.owner === me) return go();
@@ -19,58 +24,62 @@ window.WChannels = (() => {
     input.focus();
   }
 
-  function paint() {
-    if (!listEl) return;
-    const items = [...chans.values()].sort((a, b) => b.members.length - a.members.length || a.name.localeCompare(b.name));
-    listEl.replaceChildren();
-    if (!items.length) listEl.append(el('p', 'vc-empty', 'no channel yet. open the first one below.'));
+  const count = () => chans.size;
+  function renderList() {
+    const out = [];
+    const items = [...chans.values()].sort((a, b) => a.name.localeCompare(b.name));
     for (const ch of items) {
-      const row = el('div', 'vc-row' + (mine(ch) ? ' here' : ''));
-      const head = el('div', 'vc-head');
-      head.append(el('b', 'vc-name', `${ch.locked ? '🔒 ' : '# '}${ch.name}`), el('span', 'vc-meta', `by ${ch.owner} · ${ch.members.length} in`));
-      const people = el('div', 'vc-people');
-      for (const n of ch.members) { const p = el('span', 'vc-person'); p.append(window.WAvatar ? WAvatar.el(n, 'sm') : '', el('span', '', n)); people.append(p); }
-      const btns = el('div', 'vc-btns');
-      if (mine(ch)) { const b = el('button', 'w95btn', 'Leave'); b.type = 'button'; b.addEventListener('click', () => calls.hangup()); btns.append(b); }
-      else { const b = el('button', 'w95btn primary', 'Join'); b.type = 'button'; b.addEventListener('click', () => join(ch)); btns.append(b); }
-      if (ch.owner === me || isAdmin) {
-        const x = el('button', 'w95btn danger', 'Close'); x.type = 'button';
-        x.addEventListener('click', () => { if (confirm(`close “${ch.name}” for everyone?`)) socket.emit('vc:close', ch.id); });
-        btns.append(x);
+      const here = mine(ch);
+      const li = el('li', 'vc-chan' + (here ? ' here' : ''));
+      li.title = here ? 'you are in this channel' : 'double-click to join';
+      li.append(el('span', 'vc-ico', ch.locked ? '▣' : '▤'), el('span', 'vc-name', ch.name), el('span', 'vc-n', ch.members.length ? String(ch.members.length) : ''));
+      const acts = el('span', 'vc-acts');
+      if (here) acts.append(act('✕', 'leave the channel', () => calls.hangup()));
+      else acts.append(act('›', 'join', () => join(ch)));
+      if (ch.owner === me || isAdmin) acts.append(act('×', 'close this channel', () => { if (confirm(`close “${ch.name}” for everyone?`)) socket.emit('vc:close', ch.id); }));
+      li.append(acts);
+      li.addEventListener('dblclick', () => join(ch));
+      out.push(li);
+      for (const n of ch.members) {
+        const u = el('li', 'vc-user' + (n === me ? ' me' : ''));
+        if (window.WAvatar) u.append(WAvatar.el(n, 'sm'));
+        u.append(el('span', '', n));
+        out.push(u);
       }
-      row.append(head, people, btns);
-      listEl.append(row);
     }
-  }
+    if (!items.length) out.push(el('li', 'vc-empty', 'no voice channel yet.'));
 
-  function open() {
-    if (win) return;
-    const body = el('div', 'vc');
-    listEl = el('div', 'vc-list');
-    const form = el('form', 'vc-new');
-    const name = Object.assign(el('input'), { placeholder: 'channel name', maxLength: 32, required: true });
-    const pw = Object.assign(el('input'), { type: 'password', placeholder: 'password (optional)', maxLength: 32, autocomplete: 'off' });
-    const go = Object.assign(el('button', 'w95btn primary', 'Open channel'), { type: 'submit' });
-    errEl = el('p', 'vc-err');
-    form.append(name, pw, go);
-    form.addEventListener('submit', e => {
-      e.preventDefault();
-      errEl.textContent = '';
-      socket.emit('vc:create', { name: name.value, password: pw.value });
-      name.value = pw.value = '';
-    });
-    body.append(el('p', 'vc-lead', 'voice channels stay open until their owner closes them. drop in and out whenever you like.'), listEl, el('p', 'vc-h', 'open a channel'), form, errEl);
-    win = WWin.open({ id: 'channels', title: 'voice channels', body, width: 460, onClose: () => { win = listEl = errEl = null; } });
-    win.el.classList.add('vcwin');
-    paint();
+    const row = el('li', 'vc-add');
+    if (!creating) {
+      row.append(act('+ new channel', 'open a voice channel', () => { creating = true; errText = ''; repaint(); }, 'vc-addbtn'));
+    } else {
+      const form = el('form', 'vc-new');
+      const name = Object.assign(el('input'), { placeholder: 'channel name', maxLength: 32, required: true });
+      const pw = Object.assign(el('input'), { type: 'password', placeholder: 'password (optional)', maxLength: 32, autocomplete: 'off' });
+      const go = Object.assign(el('button', 'vc-go', 'open'), { type: 'submit' });
+      const cancel = Object.assign(el('button', 'vc-cancel', 'cancel'), { type: 'button' });
+      cancel.addEventListener('click', () => { creating = false; repaint(); });
+      form.append(name, pw, el('span', 'vc-formbtns'), el('p', 'vc-err', errText));
+      form.querySelector('.vc-formbtns').append(go, cancel);
+      form.addEventListener('submit', e => { e.preventDefault(); errText = ''; socket.emit('vc:create', { name: name.value, password: pw.value }); });
+      row.append(form);
+      setTimeout(() => name.focus(), 0);
+    }
+    out.push(row);
+    return out;
+  }
+  function act(label, title, fn, cls = 'vc-act') {
+    const b = Object.assign(el('button', cls, label), { type: 'button', title });
+    b.addEventListener('click', e => { e.stopPropagation(); fn(); });
+    return b;
   }
 
   function init(sock, callsApi, opts = {}) {
     socket = sock; calls = callsApi; host = opts; me = opts.me || ''; isAdmin = !!opts.admin;
-    socket.on('vc:list', l => { chans.clear(); for (const c of l) chans.set(c.id, c); paint(); });
-    socket.on('vc:info', c => { if (c.closed) chans.delete(c.id); else chans.set(c.id, c); paint(); });
-    socket.on('vc:error', (msg, id) => { if (errEl) errEl.textContent = msg; if (!id || !calls.busy) host.flash?.(msg); });
-    socket.on('vc:created', id => { const c = chans.get(id); if (c && !calls.busy && confirm(`“${c.name}” is open. join it now?`)) join(c); });
+    socket.on('vc:list', l => { chans.clear(); for (const c of l) chans.set(c.id, c); repaint(); });
+    socket.on('vc:info', c => { if (c.closed) chans.delete(c.id); else chans.set(c.id, c); repaint(); });
+    socket.on('vc:error', (msg, id) => { errText = msg; if (!id || !calls.busy) host.flash?.(msg); repaint(); });
+    socket.on('vc:created', id => { creating = false; repaint(); const c = chans.get(id); if (c && !calls.busy) join(c); });
   }
-  return { init, open };
+  return { init, renderList, count, open: () => host.showTab?.('voice') };
 })();

@@ -141,12 +141,24 @@ const DL_FILES = [ // the names electron-builder produces (see electron/package.
 ];
 const inDesktopApp = req => /WiredDesktop\//.test(req.get('user-agent') || ''); // the app has nothing to download
 app.get('/downloads', (req, res) => (inDesktopApp(req) ? res.redirect('/') : page('downloads.html')(req, res)));
-app.get('/api/downloads', (req, res) => {
-  res.json({ files: DL_FILES.map(f => {
+// does the release really have this file? (checked against GitHub, remembered for ten minutes)
+const relCache = new Map();
+async function onRelease(name) {
+  const hit = relCache.get(name);
+  if (hit && Date.now() - hit.at < 600_000) return hit.ok;
+  let ok = false;
+  try { ok = (await fetch(`${DL_RELEASE}/${name}`, { method: 'HEAD', redirect: 'follow', signal: AbortSignal.timeout(5000) })).ok; } catch {}
+  relCache.set(name, { ok, at: Date.now() });
+  return ok;
+}
+app.get('/api/downloads', async (req, res) => {
+  res.json({ files: await Promise.all(DL_FILES.map(async f => {
     let size = 0;
     try { size = fs.statSync(path.join(DL_DIR, f.name)).size; } catch {}
-    return { ...f, size, url: size ? `/downloads/files/${f.name}` : `${DL_RELEASE}/${f.name}` };
-  }) });
+    if (size) return { ...f, size, available: true, url: `/downloads/files/${f.name}` };
+    const ok = await onRelease(f.name);
+    return { ...f, size: 0, available: ok, url: ok ? `${DL_RELEASE}/${f.name}` : null };
+  })) });
 });
 app.get('/downloads/files/:name', (req, res) => {
   const f = DL_FILES.find(x => x.name === req.params.name);

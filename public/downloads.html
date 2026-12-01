@@ -35,6 +35,7 @@
     <h1>wired — desktop app</h1>
     <p>the same wired, in its own window: calls, screen sharing and notifications without a browser tab.</p>
     <section class="best" id="best" hidden></section>
+    <p id="none" hidden>no installer has been published yet: the desktop app has not been built. check back soon.</p>
     <section>
       <h2>all downloads</h2>
       <div class="grid" id="all"></div>
@@ -54,19 +55,20 @@
       for (const os of ['win', 'mac', 'linux']) {
         for (const f of files.filter(x => x.os === os)) {
           const row = Object.assign(document.createElement('div'), { className: 'row' + (os === mine ? ' me' : '') });
-          const a = Object.assign(document.createElement('a'), { href: f.url, textContent: f.label });
-          a.rel = 'noopener';
-          row.append(Object.assign(document.createElement('span'), { textContent: NAMES[os] }), a, Object.assign(document.createElement('small'), { textContent: `${f.ext}${size(f.size)}` }));
+          const a = f.available ? Object.assign(document.createElement('a'), { href: f.url, textContent: f.label, rel: 'noopener' }) : Object.assign(document.createElement('span'), { textContent: f.label });
+          if (!f.available) row.style.opacity = '0.5';
+          row.append(Object.assign(document.createElement('span'), { textContent: NAMES[os] }), a, Object.assign(document.createElement('small'), { textContent: f.available ? `${f.ext}${size(f.size)}` : 'not built yet' }));
           all.append(row);
         }
       }
-      const pick = files.filter(x => x.os === mine).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))[0];
+      const pick = files.filter(x => x.os === mine && x.available).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))[0];
       if (pick) {
         const best = document.getElementById('best');
         best.hidden = false;
         best.append(Object.assign(document.createElement('b'), { textContent: `for your computer (${NAMES[mine]})` }),
           Object.assign(document.createElement('a'), { className: 'dl', href: pick.url, textContent: `download ${pick.label}` }));
       }
+      if (!files.some(f => f.available)) document.getElementById('none').hidden = false;
     });
   </script>
 </body>

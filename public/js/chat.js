@@ -599,7 +599,7 @@
   }
 
   // ── present | all ──
-  let tab = ['all', 'jams'].includes(localStorage.getItem('wired.tab')) ? localStorage.getItem('wired.tab') : 'present';
+  let tab = ['all', 'jams', 'voice'].includes(localStorage.getItem('wired.tab')) ? localStorage.getItem('wired.tab') : 'present';
   document.querySelectorAll('.tab').forEach(t => t.addEventListener('click', () => {
     tab = t.dataset.tab;
     localStorage.setItem('wired.tab', tab);
@@ -607,8 +607,14 @@
   }));
 
   const pad = n => String(n).padStart(2, '0');
+  window.__setTab = t => { tab = t; localStorage.setItem('wired.tab', tab); paintUsers(); };
   function paintUsers() {
     document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
+    if (tab === 'voice') {
+      $('users').replaceChildren(...WChannels.renderList());
+      $('count').textContent = pad(WChannels.count());
+      return;
+    }
     if (tab === 'jams') {
       $('users').replaceChildren(...(window.__jam?.renderList() || []));
       $('count').textContent = pad(window.__jam?.count() || 0);
@@ -937,7 +943,7 @@
   const calls = initCalls(socket, () => online);
   window.__jam = initJam(socket, me, { onList: () => paintUsers() });
   WGames.init(socket, me, { flash: flashStatus });
-  WChannels.init(socket, calls, { flash: flashStatus, me: me.username, admin: me.role === 'admin' });
+  WChannels.init(socket, calls, { flash: flashStatus, me: me.username, admin: me.role === 'admin', repaint: () => tab === 'voice' && paintUsers(), showTab: t => window.__setTab(t) });
 
   // ── pictures: up to 10 MB (a bigger one is shrunk here, as webp), sent, then posted with the line's text as a caption ──
   const MAX_PIC = 10_000_000;
@@ -1548,7 +1554,6 @@
   }
   $('pwBtn').addEventListener('click', openPassword);
   $('setBtn').addEventListener('click', () => WSettings.open());
-  $('vcBtn').addEventListener('click', () => WChannels.open());
   // what the settings window's Profile tab needs
   window.WProfile = {
     name: me.username,

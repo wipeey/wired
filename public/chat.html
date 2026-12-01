@@ -241,6 +241,36 @@
     .hexd .hot { color: var(--pink); }
     @media (max-width: 760px) { #decor { display: none; } }
 
+
+    /* ── voice channels: the tree in the side panel ── */
+    #users li.vc-chan { display: flex; align-items: center; gap: 6px; padding: 5px 0 3px; border-top: 1px dashed var(--line); cursor: default; }
+    #users li.vc-chan:first-child { border-top: 0; }
+    #users li.vc-chan.here .vc-name { color: var(--pink); }
+    #users li.vc-chan.here .vc-ico { color: var(--pink); }
+    .vc-ico { color: var(--ash); font-size: 12px; }
+    .vc-name { color: var(--bone); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .vc-n { color: var(--ash); font-size: 10px; }
+    .vc-acts { display: inline-flex; gap: 2px; opacity: 0.35; }
+    li.vc-chan:hover .vc-acts, li.vc-chan.here .vc-acts { opacity: 1; }
+    .vc-act { background: none; border: 0; color: var(--bone); font: inherit; padding: 0 4px; cursor: pointer; }
+    .vc-act:hover { color: var(--pink); }
+    .vc-act::before, .vc-act::after { content: none; }
+    #users li.vc-user { display: flex; align-items: center; gap: 6px; padding: 1px 0 1px 18px; min-height: 0; font-size: 12px; color: #c8b993; }
+    #users li.vc-user.me { color: var(--pink); }
+    #users li.vc-user .pfp { width: 16px; height: 16px; }
+    #users li.vc-empty { display: block; color: var(--ash); font-size: 11px; font-style: italic; }
+    #users li.vc-add { display: block; padding: 10px 0 2px; min-height: 0; }
+    .vc-addbtn { background: none; border: 1px dashed var(--line); color: var(--ash); font: inherit; font-size: 11px; padding: 4px 8px; cursor: pointer; width: 100%; }
+    .vc-addbtn:hover { color: var(--bone); border-color: var(--ash); }
+    .vc-addbtn::before, .vc-addbtn::after { content: none; }
+    .vc-new { display: grid; gap: 6px; }
+    .vc-new input { min-width: 0; }
+    .vc-formbtns { display: flex; gap: 6px; }
+    .vc-go, .vc-cancel { font: inherit; font-size: 11px; padding: 3px 10px; cursor: pointer; background: none; color: var(--bone); border: 1px solid var(--line); }
+    .vc-go { color: var(--pink); border-color: var(--pink); }
+    .vc-err { margin: 0; color: #ff7a90; font-size: 11px; }
+    .vc-pw { display: grid; gap: 8px; }
+
     /* ── jams: the list in the side panel ── */
     #users li.jam-new { display: block; min-height: 0; padding: 2px 0 8px; }
     #users li.jam-empty { display: block; color: var(--ash); font-size: 11px; font-style: italic; }
@@ -616,7 +646,6 @@
     </div>
     <div class="me" data-boot="3900">
       <span id="me">--</span>
-      <button class="ib" id="vcBtn" title="voice channels" aria-label="voice channels"><i class="ico" data-icon="phone"></i></button>
       <button class="ib" id="setBtn" title="settings" aria-label="settings"><i class="ico" data-icon="gear"></i></button>
       <button class="ib" id="pwBtn" title="change your password" aria-label="change your password"><i class="ico" data-icon="key"></i></button>
       <a id="adminLink" class="btn" href="/admin" target="_blank" rel="noopener" hidden>admin</a>
@@ -645,7 +674,7 @@
     </section>
 
     <aside class="panel" data-boot="5650" data-fill="6000">
-      <header data-boot="6150"><span class="tabs" role="tablist"><i class="ico" data-icon="users"></i><button class="tab" role="tab" data-tab="present">present</button><span class="sep">|</span><button class="tab" role="tab" data-tab="all">all</button><span class="sep">|</span><button class="tab" role="tab" data-tab="jams">jams</button></span><span id="count">0</span></header>
+      <header data-boot="6150"><span class="tabs" role="tablist"><i class="ico" data-icon="users"></i><button class="tab" role="tab" data-tab="present">present</button><span class="sep">|</span><button class="tab" role="tab" data-tab="all">all</button><span class="sep">|</span><button class="tab" role="tab" data-tab="jams">jams</button><span class="sep">|</span><button class="tab" role="tab" data-tab="voice">voice</button></span><span id="count">0</span></header>
       <ul id="users" data-boot="6400"></ul>
       <div class="poll" id="poll" aria-live="polite" hidden></div>
       <div class="users-foot whisper" data-boot="6700">no matter where you are,<br>everyone is always<br>connected.</div>
