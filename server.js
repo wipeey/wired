@@ -899,6 +899,9 @@ function findAll(o, key, out = []) {
 function bcWhy(html) {
   const title = unent((html.match(/<title>([^<]*)<\/title>/i) || [])[1] || '').trim().slice(0, 60);
   console.warn(`! bandcamp page unreadable: ${html.length} bytes, title "${title}"`);
+  if (/challenge|just a moment|attention required/i.test(title)) {
+    return 'bandcamp blocks this server with a bot check. Paste the embed address instead: on the track or album page, Share / Embed → copy the https://bandcamp.com/EmbeddedPlayer/… link';
+  }
   return `bandcamp did not give that page away (it answered: “${title || 'an empty page'}”)`;
 }
 const BC_EMBED = id => `https://bandcamp.com/EmbeddedPlayer/track=${id}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/`;
@@ -1053,6 +1056,12 @@ async function resolveTrack(raw) {
       if (d.includes(' · ')) artist = d.split(' · ')[0];
     } catch {}
     return { ...t, provider: 'spotify', uri: `spotify:${m[1]}:${m[2]}`, title: o.title, artist };
+  }
+  // a bandcamp embed address needs no page fetch at all (its own player plays it, so it is started by hand)
+  const emb = host === 'bandcamp.com' && u.pathname.match(/^\/EmbeddedPlayer\/(?:.*\/)?(album|track)=(\d+)/);
+  if (emb) {
+    return { ...t, url: u.href, provider: 'bandcamp', title: `bandcamp ${emb[1]} ${emb[2]}`, artist: 'bandcamp',
+      embed: `https://bandcamp.com/EmbeddedPlayer/${emb[1]}=${emb[2]}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/` };
   }
   if (host.endsWith('.bandcamp.com') && /^\/(track|album)\//.test(u.pathname)) {
     const html = await getText(u.href, {}, 4_000_000);

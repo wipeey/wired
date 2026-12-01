@@ -4,6 +4,7 @@
   "version": "1.0.0",
   "description": "Wired, in its own window (Windows, macOS, Linux)",
   "author": "wipeey",
+  "homepage": "https://github.com/wipeey/wired",
   "license": "MIT",
   "private": true,
   "main": "main.js",
