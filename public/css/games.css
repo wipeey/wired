@@ -241,3 +241,4 @@ html.cinema-on body::after { display: none !important; }
 .cin-libr.on { background: var(--mg-panel2); }
 .cin-libn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cin-libs { color: var(--mg-dim); font-size: 10px; white-space: nowrap; }
+.cin-info { color: var(--mg-dim); font-size: 10px; white-space: nowrap; }

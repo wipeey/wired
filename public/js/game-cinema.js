@@ -36,13 +36,14 @@
       // ── top: title, who is here, leave / end ──
       const top = el('div', 'cin-top');
       c.title = el('span', 'cin-title', '');
+      c.info = el('span', 'cin-info', '');
       c.viewers = el('span', 'cin-viewers');
       c.changeBtn = btn('Change film', () => { c.loadPanel.hidden = false; }, 'cin-b');
       c.ctlBtn = btn('', () => ctx.config({ control: c.g?.control === 'all' ? 'host' : 'all' }), 'cin-b');
       c.ctlBtn.title = 'who can pause and seek';
       const leave = btn('Leave', () => ctx.leave(), 'cin-b');
       c.endBtn = btn('End', () => ctx.end(), 'cin-b bad');
-      top.append(c.title, c.viewers, c.ctlBtn, c.changeBtn, leave, c.endBtn);
+      top.append(c.title, c.info, c.viewers, c.ctlBtn, c.changeBtn, leave, c.endBtn);
 
       // ── centre: messages, the blocked-autoplay prompt, the loader for the host ──
       c.msg = el('div', 'cin-msg');
@@ -204,6 +205,7 @@
         if (!f) m = ctx.full.isHost ? '' : 'waiting for the host to choose a film…';
         else if (f.state === 'metadata') m = 'fetching the torrent…';
         else if (f.state === 'error') m = f.error;
+        else if (f.convertError) m = `conversion failed: ${f.convertError}`;
         else if (c.vErr) m = c.vErr;
         else if (f.progress < 0.002 && !f.speed) m = 'starting the download… (a few peers are needed)';
         else if (c.buffering) m = 'buffering…';
@@ -291,6 +293,8 @@
       const f = g.film;
       const host = ctx.full.isHost;
       c.title.textContent = f?.name ? f.name : 'cinema';
+      // what the film is made of, and whether the server is converting it live (the usual reason for buffering)
+      c.info.textContent = f && playable(f) ? [f.codecs, c.S.compat ? 'converted live' : ''].filter(Boolean).join(' · ') : '';
       c.changeBtn.hidden = !host || !f;
       c.ctlBtn.hidden = !host;
       c.ctlBtn.textContent = g.control === 'all' ? 'controls: everyone' : 'controls: host only';

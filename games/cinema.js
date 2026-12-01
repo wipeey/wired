@@ -18,7 +18,6 @@ const MAX_BYTES = 15 * 1000 ** 3;         // the film, 15 GB at most
 const MIN_FREE = 1 * 1000 ** 3;           // and a gigabyte of room left on the disk
 const MAX_SUBS = 24, MAX_SUB_BYTES = 2_000_000;
 const META_TIMEOUT = 90_000;
-const GRACE = 60_000;                     // a finished torrent keeps serving the streams already open for this long
 const UPLOAD_LIMIT = 2_000_000;           // bytes/s given back to the swarm: a polite leech, not a seedbox
 const VIDEO = /\.(mp4|m4v|webm|mkv|mov|avi|ogv|wmv)$/i;
 const SUB = /\.(srt|vtt|ass|ssa)$/i;
@@ -95,7 +94,6 @@ function getClient() {
 function drop() {
   if (!cur) return;
   clearTimeout(cur.timer);
-  clearTimeout(cur.graceTimer);
   const old = cur;
   cur = null;
   for (const p of procs) { try { p.kill('SIGKILL'); } catch {} }
@@ -123,7 +121,7 @@ function load(input, by) {
   const id = crypto.randomUUID();
   const dir = path.join(DIR, id);
   fs.mkdirSync(dir, { recursive: true });
-  cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: null, dir, torrent: null, file: null, subFiles: new Map(), subs: [], local: false, filePath: '', name: '', size: 0, state: 'metadata', error: '', by, stats: { progress: 0, speed: 0, peers: 0, eta: 0 } };
+  cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: null, dir, torrent: null, file: null, subFiles: new Map(), subs: [], open: 0, local: false, filePath: '', name: '', size: 0, state: 'metadata', error: '', by, stats: { progress: 0, speed: 0, peers: 0, eta: 0 } };
   resetPlayback();
   const mine = cur;
   const t = getClient().add(input, { path: dir });
@@ -175,10 +173,17 @@ function finalize(c) {
   lib.set(c.id, entry);
   saveMeta(entry);
   for (const old of [...lib.values()]) if (old.id !== c.id) removeFilm(old); // only the last film stays
-  // streams already open keep reading from the torrent for a minute, then it is let go
-  c.graceTimer = setTimeout(() => { try { c.torrent?.destroy(); } catch {} c.torrent = null; }, GRACE);
+  // new requests read from the disk now; the torrent is let go once the streams already reading from it (the player's, ffmpeg's) are done
+  maybeRelease(c);
   if (!c.probe) probe(c, 0); else maybeExtract(c);
   bump();
+}
+
+// a finished torrent is destroyed only when no stream is still reading through it (cutting one would stall the player)
+function maybeRelease(c) {
+  if (!c.local || !c.torrent || c.open > 0) return;
+  try { c.torrent.destroy(); } catch {}
+  c.torrent = null;
 }
 
 // ── a film from the library ──
@@ -187,7 +192,7 @@ function pickFromLibrary(id) {
   if (!f) return 'that film is no longer on the server';
   if (cur?.id === id) return;
   drop();
-  cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: f.probe, dir: f.dir, torrent: null, file: null, subFiles: new Map(), subs: f.subs, local: true, filePath: f.filePath, name: f.name, size: f.size, ext: f.ext, state: 'ready', error: '', by: '', stats: { progress: 1, speed: 0, peers: 0, eta: 0 }, embeddedDone: true };
+  cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: f.probe, dir: f.dir, torrent: null, file: null, subFiles: new Map(), subs: f.subs, open: 0, local: true, filePath: f.filePath, name: f.name, size: f.size, ext: f.ext, state: 'ready', error: '', by: '', stats: { progress: 1, speed: 0, peers: 0, eta: 0 }, embeddedDone: true };
   resetPlayback();
   game.g.subRev++;
   if (!f.probe) { cur.embeddedDone = false; probe(cur, 0); }
@@ -209,10 +214,14 @@ function probe(c, attempt) {
     if (cur !== c) return;
     try {
       const j = JSON.parse(out);
-      const v = j.streams.find(x => x.codec_type === 'video'), a = j.streams.find(x => x.codec_type === 'audio');
+      // the real picture (a cover image attached to an mkv is a "video" stream too) and the audio to use: the default one, else the first
+      const v = j.streams.find(x => x.codec_type === 'video' && !x.disposition?.attached_pic) || j.streams.find(x => x.codec_type === 'video');
+      const audios = j.streams.filter(x => x.codec_type === 'audio');
+      const a = audios.find(x => x.disposition?.default) || audios[0];
       const tracks = j.streams.filter(x => x.codec_type === 'subtitle');
       c.probe = {
         vcodec: v?.codec_name || '', pix: v?.pix_fmt || '', acodec: a?.codec_name || '', duration: +j.format?.duration || 0,
+        vindex: v?.index ?? 0, aindex: a?.index ?? -1,
         // the subtitle tracks inside the film: text ones can be pulled out once the file is complete
         subs: tracks.map((x, i) => ({ i, codec: x.codec_name, lang: x.tags?.language || '', title: x.tags?.title || '', forced: !!x.disposition?.forced })).filter(x => TEXT_SUBS.has(x.codec)),
         bitmapSubs: tracks.filter(x => !TEXT_SUBS.has(x.codec)).length,
@@ -364,6 +373,7 @@ const E = {
       compat: HAS_FFMPEG,                                   // the server can convert for browsers
       duration: cur.probe?.duration || 0,
       codecs: cur.probe ? `${cur.probe.vcodec || '?'} / ${cur.probe.acodec || 'no sound'}` : '',
+      convertError: cur.convertError || '',
       convert: needsConversion(cur.probe),                  // this film will not play as it is: start in converted mode
       subsInside: cur.probe?.subs?.length || 0, subsPending: cur.probe && !cur.embeddedDone ? cur.probe.subs.length : 0, bitmapSubs: cur.probe?.bitmapSubs || 0,
     } : null;
@@ -384,26 +394,42 @@ const E = {
     compat(req, res) {
       const c = cur;
       if (!playable(c) || req.query.f !== c.id || !HAS_FFMPEG || !base) return res.status(404).end();
-      if (compatRunning >= MAX_COMPAT) return res.status(503).type('text').send('the server is busy converting for other viewers');
+      if (compatRunning >= MAX_COMPAT) { c.convertError = `the server is already converting for ${MAX_COMPAT} viewers: try again in a moment`; bump(); return res.status(503).type('text').send(c.convertError); }
       const t = Math.max(0, Math.min(1e5, +req.query.t || 0));
       const pr = c.probe;
       const copyVideo = pr?.vcodec === 'h264' && pr.pix === 'yuv420p' && t < 1; // the picture is fine: only the sound needs converting
       const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', "scale='min(1920,iw)':-2"];
       const input = c.local ? c.filePath : `${base}/cinema/stream?f=${c.id}&k=${c.key}`;
       const args = ['-hide_banner', '-loglevel', 'error', ...(t ? ['-ss', String(t)] : []), '-i', input,
-        '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
+        '-map', `0:${pr?.vindex ?? 0}`, ...(pr && pr.aindex < 0 ? [] : ['-map', pr ? `0:${pr.aindex}` : '0:a:0?']), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
         '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'];
       const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
       procs.add(ff);
       compatRunning++;
-      res.status(200).set({ 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
-      ff.stdout.pipe(res);
-      ff.stderr.on('data', d => console.warn('[cinema] ffmpeg:', String(d).trim().slice(0, 200)));
-      let done = false;
-      const finish = () => { if (done) return; done = true; compatRunning--; procs.delete(ff); try { ff.kill('SIGKILL'); } catch {} res.end(); };
+      let done = false, sent = false, gone = false, errText = '';
+      const finish = () => {
+        if (done) return;
+        done = true; compatRunning--; procs.delete(ff);
+        try { ff.kill('SIGKILL'); } catch {}
+        if (!sent && !gone) { // nothing was ever produced: say why, to the player and to the table
+          const why = errText.trim().split('\n').filter(Boolean).pop() || 'ffmpeg stopped without a picture';
+          if (cur === c) { c.convertError = why.slice(0, 200); bump(); }
+          if (!res.headersSent) res.status(500).type('text').send(why);
+        }
+        res.end();
+      };
+      // the status line goes out with the first bytes: a conversion that fails at once is an error, not an empty film
+      ff.stdout.once('data', chunk => {
+        sent = true;
+        if (c.convertError && cur === c) { c.convertError = ''; bump(); }
+        res.status(200).set({ 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store' });
+        res.write(chunk);
+        ff.stdout.pipe(res);
+      });
+      ff.stderr.on('data', d => { errText = (errText + d).slice(-600); console.warn('[cinema] ffmpeg:', String(d).trim().slice(0, 200)); });
       ff.on('close', finish);
-      ff.on('error', finish);
-      res.on('close', finish);
+      ff.on('error', e => { errText = e.message; finish(); });
+      res.on('close', () => { gone = true; finish(); });
     },
     // a Range-aware stream of the film: from disk once it is complete, from the torrent (pieces fetched in the order the
     // player asks for them) while it downloads
@@ -422,9 +448,12 @@ const E = {
         'Content-Type': MIME[c.ext] || 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1,
         'Cache-Control': 'no-store', ...(m ? { 'Content-Range': `bytes ${start}-${end}/${size}` } : {}),
       });
-      const stream = c.local && !(c.torrent && c.file) ? fs.createReadStream(c.filePath, { start, end }) : c.file.createReadStream({ start, end });
+      // from the disk once the film is complete; through the torrent while it downloads (and then counted, see maybeRelease)
+      const viaTorrent = !c.local && c.file;
+      const stream = viaTorrent ? c.file.createReadStream({ start, end }) : fs.createReadStream(c.filePath, { start, end });
+      if (viaTorrent) c.open++;
       stream.on('error', () => res.destroy());
-      res.on('close', () => stream.destroy());
+      res.on('close', () => { stream.destroy(); if (viaTorrent) { c.open--; maybeRelease(c); } });
       stream.pipe(res);
     },
   },
