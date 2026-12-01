@@ -4,6 +4,9 @@
 const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer, dialog } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
+const http = require('http');
+const crypto = require('crypto');
+const { spawn, spawnSync } = require('child_process');
 const path = require('path');
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -84,6 +87,49 @@ function checkUpdates(manual = false) {
   autoUpdater.checkForUpdates().catch(() => {});
 }
 
+
+// ── the cinema, on this computer: films the browser engine inside Electron cannot play (HEVC, E-AC-3 / DTS sound…, which
+// Chromium on Linux has no decoder for) are converted here, by an ffmpeg that travels with the app (Linux) or the system's,
+// from the film's own stream on the Wired server. The server does no work, the picture is as good as the original.
+// The converted stream is served to the page on 127.0.0.1, behind a key only this app's pages know.
+function ffmpegBin() {
+  if (process.env.WIRED_FFMPEG) return process.env.WIRED_FFMPEG;
+  try { const p = (require('ffmpeg-static') || '').replace('app.asar', 'app.asar.unpacked'); if (p && fs.existsSync(p)) return p; } catch {}
+  return 'ffmpeg';
+}
+let ffmpegOk = null;
+const canConvert = () => (ffmpegOk ??= (() => { try { return spawnSync(ffmpegBin(), ['-version'], { stdio: 'ignore' }).status === 0; } catch { return false; } })());
+const conv = { port: 0, key: crypto.randomBytes(16).toString('hex'), server: null };
+const cookieFor = async origin => (await session.defaultSession.cookies.get({ url: origin })).map(c => `${c.name}=${c.value}`).join('; ');
+
+function startConverter() {
+  if (conv.server) return;
+  conv.server = http.createServer(async (req, res) => {
+    try {
+      const u = new URL(req.url, 'http://127.0.0.1');
+      if (u.pathname !== '/t' || u.searchParams.get('k') !== conv.key) return res.writeHead(404).end();
+      const origin = serverUrl();
+      const src = new URL(u.searchParams.get('src') || '', origin);
+      if (!origin || src.origin !== origin) return res.writeHead(403).end();
+      const num = (k, d) => (Number.isFinite(+u.searchParams.get(k)) && u.searchParams.get(k) !== null ? +u.searchParams.get(k) : d);
+      const t = Math.max(0, num('t', 0)), vi = num('vi', 0), ai = num('ai', -1);
+      const copy = u.searchParams.get('copy') === '1' && t < 1; // the picture is fine (H.264): only the sound is converted
+      const video = copy ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', "scale=-2:'min(1080,ih)'"];
+      const args = ['-hide_banner', '-loglevel', 'error', '-headers', `Cookie: ${await cookieFor(origin)}\r\n`, ...(t ? ['-ss', String(t)] : []), '-i', src.href,
+        '-map', `0:${vi}`, ...(ai < 0 ? [] : ['-map', `0:${ai}`]), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
+        '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'];
+      const ff = spawn(ffmpegBin(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let sent = false, err = '';
+      ff.stderr.on('data', d => { err = (err + d).slice(-400); });
+      ff.stdout.once('data', chunk => { sent = true; res.writeHead(200, { 'Content-Type': 'video/mp4', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' }); res.write(chunk); ff.stdout.pipe(res); });
+      ff.on('close', () => { if (!sent && !res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain', 'Access-Control-Allow-Origin': '*' }).end(err.trim().split('\n').pop() || 'ffmpeg failed'); else res.end(); });
+      ff.on('error', e => { if (!res.headersSent) res.writeHead(502).end(e.message); });
+      res.on('close', () => { try { ff.kill('SIGKILL'); } catch {} });
+    } catch { try { res.writeHead(500).end(); } catch {} }
+  });
+  conv.server.listen(0, '127.0.0.1', () => { conv.port = conv.server.address().port; });
+}
+
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   const ses = session.defaultSession;
@@ -112,6 +158,29 @@ app.whenReady().then(() => {
     const hex = c => (/^#[0-9a-f]{3,8}$/i.test(String(c)) ? c : null);
     if (process.platform === 'darwin' || !win || !hex(o?.color) || !hex(o?.symbolColor)) return;
     try { win.setTitleBarOverlay({ color: o.color, symbolColor: o.symbolColor, height: 40 }); } catch {}
+  });
+
+  // the cinema's local conversion (see above)
+  ipcMain.on('cinema:can-convert', e => { e.returnValue = canConvert(); });
+  ipcMain.handle('cinema:convert-url', async (_e, o = {}) => {
+    if (!canConvert()) return null;
+    startConverter();
+    for (let i = 0; i < 50 && !conv.port; i++) await new Promise(r => setTimeout(r, 20));
+    if (!conv.port) return null;
+    const q = new URLSearchParams({ k: conv.key, src: String(o.src || ''), t: String(+o.t || 0), copy: o.copy ? '1' : '0', vi: String(+o.vi || 0), ai: String(Number.isFinite(+o.ai) ? +o.ai : -1) });
+    return `http://127.0.0.1:${conv.port}/t?${q}`;
+  });
+  // the length of a film (when the server has no ffprobe): ffmpeg prints it
+  ipcMain.handle('cinema:duration', async (_e, srcPath) => {
+    if (!canConvert()) return 0;
+    const origin = serverUrl();
+    try {
+      const src = new URL(String(srcPath), origin);
+      if (src.origin !== origin) return 0;
+      const r = spawnSync(ffmpegBin(), ['-hide_banner', '-headers', `Cookie: ${await cookieFor(origin)}\r\n`, '-i', src.href], { encoding: 'utf8', timeout: 60_000 });
+      const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(r.stderr || '');
+      return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0;
+    } catch { return 0; }
   });
   ipcMain.on('desktop:check-updates', () => checkUpdates(true));
 

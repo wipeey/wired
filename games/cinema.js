@@ -252,6 +252,7 @@ async function maybeExtract(c) {
 // to keep up with, instant seeking, and it works wherever a browser plays mp4 (Linux included). Until then, the live
 // conversion (see compat below) is the stop-gap.
 async function maybePrepare(c) {
+  if (process.env.WIRED_CINEMA_PREPARE !== '1') return; // opt-in: it costs the server's CPU for as long as the film is long
   if (!HAS_FFMPEG || cur !== c || !c.local || !c.probe || c.preparing || c.prepared || !needsConversion(c.probe)) return;
   if (!c.probe.duration) return; // unknown length: no progress to show, leave the live conversion
   try { const st = fs.statfsSync(DIR); if (st.bavail * st.bsize < c.size + MIN_FREE) return; } catch {}
@@ -444,6 +445,7 @@ const E = {
       compat: HAS_FFMPEG,                                   // the server can convert for browsers
       duration: cur.probe?.duration || 0,
       codecs: cur.probe ? `${cur.probe.vcodec || '?'} / ${cur.probe.acodec || 'no sound'}` : '',
+      vcodec: cur.probe?.vcodec || '', pix: cur.probe?.pix || '', acodec: cur.probe?.acodec || '', vindex: cur.probe?.vindex ?? 0, aindex: cur.probe?.aindex ?? -1,
       convertError: cur.convertError || '', convertSpeed: cur.convertSpeed || 0,
       prepare: cur.prepare || null, prepared: !!cur.prepared,
       convert: needsConversion(cur.probe),                  // this film will not play as it is: start in converted mode

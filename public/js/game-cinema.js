@@ -15,6 +15,8 @@
   const speed = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB/s` : `${Math.round(n / 1e3)} KB/s`);
   const eta = s => (!s ? '' : s > 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s > 60 ? `${Math.round(s / 60)} min` : `${s} s`);
   const SEEK_BACK = 10, SEEK_FWD = 10;
+  const D = window.wiredDesktop;
+  const localOK = !!D?.canConvert; // the desktop app can convert on this computer (see electron/main.js)
   const playable = f => !!f && (f.state === 'downloading' || f.state === 'ready');
 
   G.register('cinema', {
@@ -25,7 +27,7 @@
 
     mount(stage, ctx) {
       const { el, btn } = ctx;
-      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, base: 0, compat: false, low: false, slowSince: 0, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
+      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, base: 0, compat: false, local: false, low: false, slowSince: 0, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
       const S = c.S;
 
       const root = c.root = el('div', 'cin');
@@ -93,10 +95,19 @@
       v.addEventListener('error', () => {
         if (!v.getAttribute('src')) return;
         // the browser cannot play it as it is: ask the server to convert it (if it can), from where we are
-        if (!S.compat && c.g?.film?.compat) { S.compat = true; c.vErr = ''; loadSrc(Math.max(0, pos() || expected())); paintMsg(); return; }
-        c.vErr = v.error?.code === 4
+        if (!S.compat && (c.g?.film?.compat || localOK)) { S.compat = true; S.local = localOK; c.vErr = ''; loadSrc(Math.max(0, pos() || expected())); paintMsg(); return; }
+        // the conversion on this computer failed: the server's, if it has one
+        if (S.compat && S.local && c.g?.film?.compat) { S.local = false; c.vErr = ''; loadSrc(Math.max(0, pos() || expected())); paintMsg(); return; }
+        const why = v.error?.message ? ` (player: ${v.error.message})` : '';
+        c.vErr = (v.error?.code === 4
           ? (c.g?.film?.compat ? 'this film cannot be played (even converted)' : 'this browser cannot play that format (or its sound / video codec). the server has no ffmpeg to convert it.')
-          : 'the film stopped loading';
+          : 'the film stopped loading') + why;
+        // what did the server actually answer for this stream? (a 4xx / 5xx page is "not a film" to the player)
+        const src = v.currentSrc;
+        if (src && S.compat) {
+          const ac = new AbortController();
+          fetch(src, { signal: ac.signal }).then(async r => { const t = r.ok ? '' : (await r.text()).slice(0, 160); ac.abort(); c.vErr += ` · server answered ${r.status}${t ? `: ${t}` : ''}`; paintMsg(); }).catch(() => {});
+        }
         paintMsg();
       });
       v.addEventListener('click', () => control({ play: !c.g?.playing }));
@@ -137,10 +148,20 @@
       function clear(id) { return () => clearInterval(id); }
       // position in the film = where the converted stream started + the player's time (always 0 base when not converted)
       function pos() { return S.base + (v.currentTime || 0); }
-      function dur() { const d = S.compat ? c.g?.film?.duration : v.duration; return Number.isFinite(d) && d > 0 ? d : 0; }
-      function loadSrc(base) {
+      function dur() { const d = S.compat ? (c.g?.film?.duration || c.localDur) : v.duration; return Number.isFinite(d) && d > 0 ? d : 0; }
+      let loadTok = 0;
+      async function loadSrc(base) {
         S.base = S.compat ? Math.max(0, base) : 0;
-        v.src = S.compat ? `/cinema/compat?f=${c.g.film.id}&t=${S.base.toFixed(1)}${S.low ? '&q=low' : ''}` : `/cinema/stream?f=${c.g.film.id}`;
+        const f = c.g.film, tok = ++loadTok;
+        let url = '';
+        if (S.compat && S.local) {
+          // converted on this computer: ffmpeg reads the film from the server, the picture and sound come out in H.264 / AAC
+          url = await D.localConvert({ src: `/cinema/stream?f=${f.id}`, t: S.base, copy: f.vcodec === 'h264' && f.pix === 'yuv420p', vi: f.vindex, ai: f.aindex });
+          if (tok !== loadTok) return;
+          if (!url) S.local = false;
+        }
+        if (!url) url = S.compat ? `/cinema/compat?f=${f.id}&t=${S.base.toFixed(1)}${S.low ? '&q=low' : ''}` : `/cinema/stream?f=${f.id}`;
+        v.src = url;
         v.load();
         if (S.compat) { c.buffering = true; paintMsg(); }
       }
@@ -177,9 +198,11 @@
           return;
         }
         // the server knows what is inside the film: one that no browser plays as it is starts in converted mode
-        if (g.film.convert && g.film.compat && !S.compat && S.loaded !== g.film.id) S.compat = true;
+        // (a desktop app that can convert does it itself, whatever the server has)
+        if (g.film.convert && (g.film.compat || localOK) && !S.compat && S.loaded !== g.film.id) { S.compat = true; S.local = localOK; }
         if (S.loaded !== g.film.id) { S.loaded = g.film.id; S.sub = null; c.vErr = ''; loadSrc(S.compat ? expected() : 0); }
-        else if (!S.compat && g.film.convert && g.film.compat) { S.compat = true; loadSrc(Math.max(0, expected())); }
+        else if (!S.compat && g.film.convert && (g.film.compat || localOK)) { S.compat = true; S.local = localOK; loadSrc(Math.max(0, expected())); }
+        if (S.compat && S.local && !g.film.duration && c.localDur === undefined) { c.localDur = 0; D.localDuration(`/cinema/stream?f=${g.film.id}`).then(d => { c.localDur = d; }); }
         if (v.readyState < 1) return; // metadata first: applyState runs again when it arrives
         if (force || g.seq !== S.seq) {
           S.seq = g.seq;
@@ -302,9 +325,9 @@
       const host = ctx.full.isHost;
       c.title.textContent = f?.name ? f.name : 'cinema';
       // what the film is made of, and whether the server is converting it live (the usual reason for buffering)
-      c.info.textContent = f && playable(f) ? [f.codecs, c.S.compat ? `converted live${c.S.low ? ' (low quality)' : ''}${f.convertSpeed ? ` · ${f.convertSpeed}×` : ''}` : ''].filter(Boolean).join(' · ') : '';
+      c.info.textContent = f && playable(f) ? [f.codecs, c.S.compat ? (c.S.local ? 'converted on this computer' : `converted live${c.S.low ? ' (low quality)' : ''}${f.convertSpeed ? ` · ${f.convertSpeed}×` : ''}`) : ''].filter(Boolean).join(' · ') : '';
       // the server converts slower than the film plays (under 1×): a lower quality is much cheaper, so ask for it once
-      if (c.S.compat && f?.convertSpeed && f.convertSpeed < 0.95 && c.buffering) {
+      if (c.S.compat && !c.S.local && f?.convertSpeed && f.convertSpeed < 0.95 && c.buffering) {
         c.S.slowSince ||= Date.now();
         if (!c.S.low && Date.now() - c.S.slowSince > 6000) { c.S.low = true; ctx.flash?.('the server converts too slowly: switching to a lower quality'); c.reload?.(); }
       } else if (!c.buffering) c.S.slowSince = 0;

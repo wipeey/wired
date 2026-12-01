@@ -3,6 +3,9 @@ const { contextBridge, ipcRenderer, webFrame } = require('electron');
 contextBridge.exposeInMainWorld('wiredDesktop', {
   platform: process.platform,
   setTitleBar: o => ipcRenderer.send('desktop:titlebar', o),
+  canConvert: ipcRenderer.sendSync('cinema:can-convert'),
+  localConvert: o => ipcRenderer.invoke('cinema:convert-url', o),
+  localDuration: src => ipcRenderer.invoke('cinema:duration', src),
   version: ipcRenderer.sendSync('desktop:version'),
   setServer: url => ipcRenderer.invoke('desktop:set-server', url),
   currentServer: () => ipcRenderer.invoke('desktop:server'),
