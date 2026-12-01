@@ -13,10 +13,10 @@ window.WDecor = (() => {
   let widgets = [];
   let raf = 0, last = 0;
 
-  // one clock for every widget, ~30 fps, asleep when the tab is hidden
+  // one clock for every widget, ~20 fps, asleep when the tab is hidden
   function loop(t) {
     raf = requestAnimationFrame(loop);
-    if (t - last < 33) return;
+    if (t - last < 50) return;
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
     for (const w of widgets) w.tick?.(t / 1000, dt);

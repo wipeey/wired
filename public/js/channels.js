@@ -44,6 +44,7 @@ window.WChannels = (() => {
         const u = el('li', 'vc-user' + (n === me ? ' me' : ''));
         if (window.WAvatar) u.append(WAvatar.el(n, 'sm'));
         u.append(el('span', '', n));
+        if (ch.status?.[n] && window.WMuteIcons) u.append(WMuteIcons(ch.status[n]));
         out.push(u);
       }
     }

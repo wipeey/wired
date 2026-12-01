@@ -53,6 +53,7 @@
     undeafen: [[440, 0], [660, 0.09]],
     mute: [[520, 0]],
     unmute: [[700, 0]],
+    peerjoin: [[523, 0], [659, 0.08], [880, 0.16]], // someone comes into your call or channel
   };
   function blip(name) {
     const v = level();

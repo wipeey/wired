@@ -9,6 +9,7 @@ window.WGames = (() => {
     ['hangman', 'Hangman', 'in French. One gallows, everybody guesses in turn.'],
     ['impostor', 'Impostor', 'in French. One of you has a different word. Find them. 3+ players.'],
     ['poker', 'Poker', "texas hold'em, 2–6 players, chips carry over."],
+    ['cinema', 'Cinema', 'a film from a torrent, watched together on a big screen. One cinema at a time.'],
   ];
   const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
   const btn = (label, fn, cls = '') => { const b = Object.assign(el('button', `mg-btn ${cls}`, label), { type: 'button' }); b.addEventListener('click', fn); return b; };
@@ -44,6 +45,7 @@ window.WGames = (() => {
     chess: ['..kk....', '.kaak...', 'kaaaak..', 'kaakaak.', '..kaaak.', '.kaaaak.', 'kaaaaaak', 'kkkkkkkk'],
     hangman: ['.kkkkkk.', '.kw..kc.', '.kw..kk.', '.kw.kck.', '.kw..kc.', '.kw.....', 'kkkk....', 'kkkkkk..'],
     impostor: ['..kkkk..', '.kbbbbk.', 'kbbwwbbk', 'kbbwwbbk', 'kbbbbbbk', 'kbbbbbbk', '.kbkkbk.', '.kk..kk.'],
+    cinema: ['kkkkkkkkkk', 'kaakaakaak', 'kkkkkkkkkk', 'kbbbbbbbbk', 'kbwwbbbbbk', 'kbwbbbccbk', 'kbbbbbccbk', 'kkkkkkkkkk'],
     poker: ['...kk...', '..kccck.', '.kcccck.', 'kcccccck', 'kcccccck', '.kk.kk..', '...kk...', '..kkkk..'].map(r => r.replace(/c/g, 'w')),
   };
   const icon = (type, px = 4) => sprite(ICONS[type] || ICONS.chess, ICON_PAL, px);
@@ -71,11 +73,11 @@ window.WGames = (() => {
       return;
     }
     card.classList.remove('closed');
-    const state = info.phase === 'playing' ? `round ${info.round} in progress` : info.round ? `between rounds · ${info.round} played` : 'waiting for players';
-    txt.textContent = `${info.players}/${info.max} playing${info.spectators ? ` · ${info.spectators} watching` : ''} · ${state}`;
+    const state = info.open ? 'come in, the film is on' : info.phase === 'playing' ? `round ${info.round} in progress` : info.round ? `between rounds · ${info.round} played` : 'waiting for players';
+    txt.textContent = info.open ? `${info.players + (info.spectators || 0)} watching · ${state}` : `${info.players}/${info.max} playing${info.spectators ? ` · ${info.spectators} watching` : ''} · ${state}`;
     const full = info.players >= info.max;
     join.textContent = mine ? 'Open' : 'Join';
-    join.disabled = !mine && (info.phase === 'playing' || full);
+    join.disabled = !mine && ((info.phase === 'playing' && !info.open) || full);
     join.title = join.disabled ? (info.phase === 'playing' ? 'a round is in progress: you can only watch until it ends' : 'the table is full') : '';
     watch.disabled = false;
     watch.hidden = mine;
@@ -219,8 +221,9 @@ window.WGames = (() => {
     if (win || !current) return;
     box = el('div', 'mg');
     const r = renderers[current.type];
-    win = WWin.open({ id: 'minigame', title: `${current.label.toLowerCase()} — ${current.title}`, body: box, width: r?.width || 640, onClose: () => { win = null; box = null; } });
+    win = WWin.open({ id: 'minigame', title: `${current.label.toLowerCase()} — ${current.title}`, body: box, width: r?.width || 640, onClose: () => { renderers[current?.type]?.unmount?.(box); win = null; box = null; } });
     win.el.classList.add('mgwin');
+    if (r?.bare) win.el.classList.add('bare');
     draw(current);
   }
   const closeWin = () => { win?.close(); win = null; box = null; };
@@ -239,9 +242,23 @@ window.WGames = (() => {
     const ctx = {
       me: me.username, full: v, state,
       send: act => socket.emit('game:action', { id: v.id, a: act }),
-      timer, skew: () => skew, redraw: () => draw(current), avatar: n => WAvatar.el(n, 'sm'), el, btn, sprite, flash: host.flash, sfx: n => WGameSfx.play(n),
+      timer, skew: () => skew, leave: () => socket.emit('game:leave', v.id),
+      end: () => { if (confirm('close this table for everyone? the film is deleted from the server.')) socket.emit('game:end', v.id); },
+      redraw: () => draw(current), avatar: n => WAvatar.el(n, 'sm'), el, btn, sprite, flash: host.flash, sfx: n => WGameSfx.play(n),
     };
     const showOpts = state.showOpts && v.phase !== 'playing' && v.isHost;
+    // a persistent game (the cinema) keeps its DOM between updates: mounted once, then only update()d
+    if (r?.persistent) {
+      if (box.dataset.live !== v.id) {
+        box.replaceChildren();
+        box.dataset.live = v.id;
+        const st = el('div', 'mg-stage bare');
+        box.append(st);
+        r.mount(st, ctx);
+      }
+      if (v.g) r.update(box.firstChild, v.g, ctx);
+      return;
+    }
     if (v.g && r && !showOpts) r.render(stage, v.g, ctx);
     else stage.append(lobby(v, r));
 
@@ -314,7 +331,7 @@ window.WGames = (() => {
     if (v.now) skew = v.now - Date.now();
     const prev = current?.id === v.id ? current : null;
     current = v;
-    infos.set(v.id, { id: v.id, phase: v.phase, round: v.round, players: v.players.filter(p => !p.gone).length, max: v.max, spectators: v.spectatorList.length });
+    infos.set(v.id, { id: v.id, open: v.open, phase: v.phase, round: v.round, players: v.players.filter(p => !p.gone).length, max: v.max, spectators: v.spectatorList.length });
     paintCards(v.id);
     if (!win && (opening === v.id || opening === 'new' || restore)) { opening = null; restore = false; openWin(); }
     else if (win) {

@@ -4,7 +4,7 @@
 const crypto = require('crypto');
 const { sanitize, defaults } = require('./options');
 
-const ENGINES = Object.fromEntries(['chess', 'hangman', 'impostor', 'poker'].map(t => [t, require(`./${t}`)]));
+const ENGINES = Object.fromEntries(['chess', 'hangman', 'impostor', 'poker', 'cinema'].map(t => [t, require(`./${t}`)]));
 const MAX_SPECTATORS = 30;
 const AWAY_PLAYING_MS = 45_000;   // a seated player gone this long in the middle of a round is out of it
 const AWAY_MS = 150_000;          // gone this long between rounds: their seat is freed
@@ -24,7 +24,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
 
   const info = g => ({
     id: g.id, type: g.type, label: engine(g).label, title: g.title, host: g.host, locked: !!g.pw,
-    players: seated(g).length, max: engine(g).max, spectators: g.spectators.size, phase: g.phase, round: g.round,
+    players: seated(g).length, max: engine(g).max, spectators: g.spectators.size, phase: g.phase, round: g.round, open: !!engine(g).openJoin,
   });
   const emitInfo = g => io.emit('game:info', info(g));
 
@@ -44,6 +44,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     for (const name of members(g)) io.to(`user:${name}`).emit('game:view', viewFor(g, name));
     emitInfo(g);
   }
+  for (const e of Object.values(ENGINES)) e.init?.({ emit: g => emitAll(g) }); // engines with a life of their own (the cinema)
   const tell = (name, event, data) => io.to(`user:${name}`).emit(event, data);
 
   // ── passwords: salted scrypt, kept in memory only (a table does not outlive a restart) ──
@@ -63,7 +64,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     g.spectators.delete(name);
     g.away.delete(name);
     if (g.players.includes(name) && !g.gone.has(name)) {
-      if (g.phase === 'playing') {
+      if (g.phase === 'playing' && !engine(g).openJoin) {
         g.gone.add(name);
         engine(g).leave(g, name);
         if (g.phase !== 'playing') purge(g);
@@ -81,6 +82,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     if (old) removeMember(old, name);
   }
   function close(g, reason) {
+    engine(g).destroy?.(g);
     for (const name of members(g)) { gameOf.delete(name); tell(name, 'game:closed', { id: g.id, reason }); }
     games.delete(g.id);
     io.emit('game:info', { id: g.id, closed: true });
@@ -91,7 +93,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     gameOf.set(name, g.id);
     g.away.delete(name);
     const eng = engine(g);
-    const open = g.phase !== 'playing' && seated(g).length < eng.max;
+    const open = (g.phase !== 'playing' || eng.openJoin) && seated(g).length < eng.max;
     if (g.players.includes(name) && !g.gone.has(name)) return; // already seated
     if (wantSeat && open) {
       g.spectators.delete(name);
@@ -139,9 +141,9 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       const eng = engine(g);
       if (g.phase !== 'playing' || !eng.tick) continue;
       const before = g.g.seq, phase = g.phase;
-      eng.tick(g, now);
+      const told = eng.tick(g, now);
       if (g.phase !== 'playing' && g.gone.size) purge(g);
-      if (g.g.seq !== before || g.phase !== phase) emitAll(g);
+      if (told === true || g.g.seq !== before || g.phase !== phase) emitAll(g);
     }
   }, 1000).unref();
 
@@ -162,6 +164,8 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       if (Date.now() - (lastCreate.get(name) || 0) < 5000) return socket.emit('game:error', 'slow down: one table every few seconds');
       lastCreate.set(name, Date.now());
       const pw = typeof password === 'string' ? password.slice(0, 32) : '';
+      const eng = ENGINES[type];
+      if (eng.single && [...games.values()].some(x => x.type === type)) return socket.emit('game:error', `a ${eng.label.toLowerCase()} table is already open: join it instead`);
       leaveCurrent(name);
       const g = {
         id: crypto.randomUUID(), type, title: clean(title, 30) || `${name}'s table`, host: name, pw: pw ? lock(pw) : null,
@@ -171,6 +175,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       };
       games.set(g.id, g);
       gameOf.set(name, g.id);
+      if (eng.autoStart) { g.round = 1; g.phase = 'playing'; eng.startRound(g); } // a table with no rounds (the cinema)
       // the invitation: a block in the public chat
       push({ id: crypto.randomUUID(), type: 'chat', from: name, role: users[name].role, me: true, at: Date.now(),
         text: `opens a ${engine(g).label} table`, game: { id: g.id, type, label: engine(g).label, title: g.title, locked: !!g.pw } });
@@ -200,7 +205,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     socket.on('game:config', ({ id, opts, reset } = {}) => {
       const g = mineNow(id);
       if (!g || g.host !== name) return;
-      if (g.phase === 'playing') return socket.emit('game:error', 'options can be changed between rounds');
+      if (g.phase === 'playing' && !engine(g).openJoin) return socket.emit('game:error', 'options can be changed between rounds');
       g.opts = sanitize(engine(g).options || [], opts, g.opts);
       if (reset) engine(g).reset?.(g);
       emitAll(g);
@@ -246,5 +251,10 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
     });
   }
 
-  return { onConnection };
+  return {
+    onConnection,
+    // for the cinema's http routes
+    cinemaTable: () => [...games.values()].find(g => g.type === 'cinema') || null,
+    isMember: (name, g) => !!g && gameOf.get(name) === g.id && members(g).includes(name),
+  };
 };

@@ -159,6 +159,45 @@ window.WSettings = (() => {
       };
       select('mic', 'microphone', l.mic, 'no microphone found.');
       holder.append(el('p', 'whisper set-n', 'changing it during a call switches the call over at once.'));
+
+      // voice detection: a live meter of your microphone, and the level above which it is sent
+      holder.append(el('p', 'set-h', 'voice detection'));
+      const V = D.vad;
+      const onRow = el('label', 'set-check');
+      const onBox = Object.assign(el('input'), { type: 'checkbox', checked: V.on() });
+      onBox.addEventListener('change', () => V.setOn(onBox.checked));
+      onRow.append(onBox, el('span', '', 'only send my voice when I speak'));
+      const meter = el('div', 'set-meter');
+      const fill = el('i', 'set-meter-fill'), mark = el('b', 'set-meter-mark');
+      meter.append(fill, mark);
+      const sens = Object.assign(el('input'), { type: 'range', min: 0, max: 100, step: 1, value: V.threshold() });
+      const paintMark = () => { mark.style.left = `${sens.value}%`; };
+      sens.addEventListener('input', () => { V.setThreshold(sens.value); paintMark(); });
+      paintMark();
+      holder.append(onRow, meter, sens, el('p', 'whisper set-n', 'speak: the bar should pass the line. a quiet room: put the line just above the noise. off = the mic is always open.'));
+      // the meter listens to the chosen microphone while this tab is open
+      (async () => {
+        try {
+          const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+          const raw = await navigator.mediaDevices.getUserMedia({ audio: { ...base, ...D.exact(D.pref('mic')) } })
+            .catch(() => navigator.mediaDevices.getUserMedia({ audio: base })); // the chosen microphone is gone: the default one
+          const ac = new AudioContext();
+          const an = Object.assign(ac.createAnalyser(), { fftSize: 1024 });
+          ac.createMediaStreamSource(raw).connect(an);
+          const buf = new Float32Array(an.fftSize);
+          let alive = true;
+          const tick = () => {
+            if (!alive) return;
+            const lv = V.level(an, buf);
+            fill.style.width = `${lv}%`;
+            fill.classList.toggle('hot', lv >= +sens.value);
+            requestAnimationFrame(tick);
+          };
+          tick();
+          const prev = win.onClose;
+          win.onClose = () => { alive = false; raw.getTracks().forEach(t => t.stop()); ac.close(); prev?.(); };
+        } catch { meter.append(el('span', 'set-meter-off', 'microphone unavailable')); }
+      })();
       const out = select('out', 'speakers / headphones', l.out, 'no output device listed.');
       if (!('setSinkId' in AudioContext.prototype)) { out.disabled = true; holder.append(el('p', 'whisper set-n', 'this browser cannot choose where sound goes: it uses the system default.')); }
       const test = Object.assign(el('button', 'w95btn', 'Test sound'), { type: 'button' });

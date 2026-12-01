@@ -266,7 +266,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     setupLive();
     for (const p of peers) Object.assign(createPeer(p.sid, p.name, true), { sharing: sharing.includes(p.sid), cam: cams.includes(p.sid) }); // the newcomer offers to everyone already there
     for (const n of call.queue.splice(0)) socket.emit('call:invite', n);
-    if (channel) sub(peers.length ? '' : 'you are the first one here');
+    if (channel) { sub(peers.length ? '' : 'you are the first one here'); WSfx.play('peerjoin'); } // you are in
     else if (!peers.length) { WSfx.play('ringOut'); sub('ringing…'); phoneIcon(true); }
   });
 
@@ -317,6 +317,8 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   socket.on('call:peer-joined', ({ sid, name }) => {
     if (!call || call.peers.has(sid)) return;
     WSfx.stop('ringOut');
+    WSfx.play('peerjoin');
+    flashSub(`${name} joined`);
     createPeer(sid, name, false); // they send the offer
   });
 
@@ -353,9 +355,10 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     renderPeople();
   });
 
-  socket.on('call:state', ({ callId, invited }) => {
+  socket.on('call:state', ({ callId, invited, members = [] }) => {
     if (!call || call.id !== callId) return;
     call.invited = invited;
+    for (const m of members) { const p = call.peers.get(m.sid); if (p) p.mute = m.mute; }
     if (!invited.length || call.peers.size) WSfx.stop('ringOut');
     renderPeople();
   });
@@ -384,6 +387,24 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
   const mmss = s => `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 
+  // voice detection: with it on, the mic is only sent while you are louder than the threshold (kept open a moment after, so
+  // the ends of words are not cut). Read from Settings live, so moving the slider during a call takes effect at once.
+  function startGate() {
+    const an = call.localAn, buf = new Float32Array(an.fftSize);
+    let closeAt = 0;
+    call.gate = setInterval(() => {
+      if (!call) return;
+      const V = WDevices.vad;
+      let open = true;
+      if (V.on()) {
+        const now = Date.now();
+        if (V.level(an, buf) >= V.threshold()) closeAt = now + 450;
+        open = now < closeAt;
+      }
+      if (open !== call.gateOpen) { call.gateOpen = open; applyMic(); }
+    }, 30);
+  }
+
   // the live part of the window: scope, people, actions
   function setupLive() {
     const ac = audioCtx();
@@ -392,6 +413,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     call.localAn = Object.assign(ac.createAnalyser(), { fftSize: 512 });
     src.connect(call.localAn);
     call.nodes.push(src);
+    startGate();
     const first = call.invited[0] || '…';
     show({ title: call.title ? `channel — ${call.title}` : `call — ${first}`, text: call.title || `calling ${first}…`, sub: call.title ? 'connecting…' : 'waiting for the line', live: true,
       actions: liveActions() });
@@ -714,13 +736,14 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     if (!call) return;
     updateTitle();
     const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
-    const row = (cls, name, tag, tagCls, who) => {
+    const row = (cls, name, tag, tagCls, who, status) => {
       const r = el('div', `cp ${cls}`);
       // a profile picture, the nickname beside it
       const n = el('span', 'cp-name');
       n.title = name;
       if (who && window.WAvatar) n.append(WAvatar.el(who));
       n.append(el('span', 'nm', name));
+      if (status) n.append(muteIcons(status));
       r.append(n, el('span', `cp-tag ${tagCls || ''}`, tag));
       return r;
     };
@@ -737,12 +760,12 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
       return b;
     };
     const rows = [];
-    const mine = row('me', `${me() || 'you'} (you)`, call.micOff ? 'mic off' : 'mic', call.micOff ? 'bad' : 'ok', me());
+    const mine = row('me', `${me() || 'you'} (you)`, call.micOff ? 'mic off' : 'mic', call.micOff ? 'bad' : 'ok', me(), call.deaf ? 'deaf' : call.micOff ? 'mic' : '');
     mine.append(meter('me'), btn(call.micOff ? 'speakeroff' : 'speaker', call.micOff ? 'turn your mic back on' : 'mute your mic', toggleMic), el('span'), el('span'));
     rows.push(mine);
     for (const p of call.peers.values()) {
       const tag = p.state === 'connected' ? p.route : p.state === 'failed' ? 'no route' : p.state;
-      const r = row('', p.name, tag, p.state === 'connected' ? 'ok' : p.state === 'failed' ? 'bad' : '', p.name);
+      const r = row('', p.name, tag, p.state === 'connected' ? 'ok' : p.state === 'failed' ? 'bad' : '', p.name, p.mute);
       const mm = meter(p.sid);
       const range = Object.assign(el('input'), { type: 'range', min: 0, max: 200, step: 5, value: peerVol(p.name) });
       range.ariaLabel = `volume of ${p.name}`;
@@ -779,12 +802,25 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
 
   // the microphone really goes quiet when muted — or when the headset is
-  const applyMic = () => call?.stream?.getAudioTracks().forEach(t => (t.enabled = !(call.micOff || call.deaf)));
+  // tell the others (and the channel list) whether my mic / headset is off
+  const sendStatus = () => call?.id && socket.emit('call:status', { callId: call.id, mic: !!call.micOff, deaf: !!call.deaf });
+  // the little icons: a struck microphone, or struck headset and microphone
+  function muteIcons(status) {
+    const s = document.createElement('span');
+    s.className = 'mute-ico';
+    s.title = status === 'deaf' ? 'headset and microphone off' : 'microphone off';
+    if (status === 'deaf') s.append(WIcon.make('headsetoff'));
+    s.append(WIcon.make('micoff'));
+    return s;
+  }
+  window.WMuteIcons = muteIcons;
+  const applyMic = () => call?.stream?.getAudioTracks().forEach(t => (t.enabled = !(call.micOff || call.deaf) && call.gateOpen !== false));
   function toggleMic() {
     if (!call?.stream) return;
     if (call.deaf) { call.deaf = false; call.micOff = false; applyDeaf(); WSfx.play('undeafen'); } // unmuting while deafened brings the headset back too
     else { call.micOff = !call.micOff; WSfx.play(call.micOff ? 'mute' : 'unmute'); }
     applyMic();
+    sendStatus();
     renderPeople();
     refreshActions();
   }
@@ -800,6 +836,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     applyDeaf();
     applyMic();
     WSfx.play(call.deaf ? 'deafen' : 'undeafen');
+    sendStatus();
     renderPeople();
     refreshActions();
   }
@@ -939,6 +976,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     WSfx.stop('ringOut');
     document.title = baseTitle;
     clearInterval(call.tick);
+    clearInterval(call.gate);
     cancelAnimationFrame(call.raf);
     call.peers.forEach(closePeer);
     call.nodes.forEach(n => n.disconnect());

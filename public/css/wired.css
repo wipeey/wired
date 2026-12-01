@@ -602,3 +602,16 @@ html[data-theme="mono"]     { --pink: #e8e8e8; --pink-dim: #777; --bone: #cfcfcf
 /* no scroll bar anywhere: things still scroll (wheel, touch, keys), they just do not show one */
 * { scrollbar-width: none !important; }
 *::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }
+
+/* voice detection in settings */
+.set-check { display: flex; align-items: center; gap: 8px; font-size: 12px; cursor: pointer; }
+.set-meter { position: relative; width: 100%; height: 14px; background: rgba(0, 0, 0, 0.5); border: 1px solid var(--line); margin-top: 4px; }
+.set-meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--ash); }
+.set-meter-fill.hot { background: var(--pink); }
+.set-meter-mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--bone); }
+.set-meter-off { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; color: var(--ash); }
+.set-dev input[type="range"] { width: 100%; }
+
+/* muted microphone / headset next to a name */
+.mute-ico { display: inline-flex; gap: 2px; margin-left: 6px; vertical-align: middle; opacity: 0.9; }
+.mute-ico svg { width: 14px; height: 14px; display: block; }

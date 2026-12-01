@@ -765,6 +765,47 @@ function push(msg) {
 // ── minigames (chess, hangman, impostor, poker): see games/manager.js ──
 const minigames = require('./games/manager')({ io, push, users, isBanned, clean, online });
 
+// ── cinema: the film is streamed to the people at the (single) cinema table; see games/cinema.js ──
+const cinema = require('./games/cinema').http;
+let lastCinemaLoad = 0;
+function cinemaGate(req, res, hostOnly) {
+  const g = minigames.cinemaTable();
+  const name = req.session.user;
+  if (!g || !minigames.isMember(name, g)) { res.status(403).json({ error: 'you are not at the cinema table' }); return null; }
+  if (hostOnly && g.host !== name) { res.status(403).json({ error: 'only the host picks the film' }); return null; }
+  return g;
+}
+app.get('/cinema/stream', requireUser, (req, res) => { if (cinemaGate(req, res)) cinema.stream(req, res); });
+app.get('/cinema/sub/:id.vtt', requireUser, (req, res) => {
+  if (!cinemaGate(req, res)) return;
+  const vtt = cinema.sub(req.params.id);
+  if (!vtt) return res.status(404).end();
+  res.type('text/vtt; charset=utf-8').set('Cache-Control', 'no-store').send(vtt);
+});
+const rawBody = limit => express.raw({ type: () => true, limit });
+function cinemaLoad(req, res, input) {
+  if (!cinemaGate(req, res, true)) return;
+  if (Date.now() - lastCinemaLoad < 5000) return res.status(429).json({ error: 'slow down' });
+  lastCinemaLoad = Date.now();
+  try { cinema.load(input, req.session.user); res.json({ ok: true }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+}
+app.post('/api/cinema/torrent', requireUser, rawBody('8mb'), (req, res) => {
+  const b = req.body;
+  if (!Buffer.isBuffer(b) || b.length < 20 || b[0] !== 0x64) return res.status(400).json({ error: 'that is not a .torrent file' });
+  cinemaLoad(req, res, b);
+});
+app.post('/api/cinema/magnet', requireUser, (req, res) => {
+  const m = String(req.body?.magnet || '').trim();
+  if (!/^magnet:\?xt=urn:btih:[a-z0-9]{32,40}/i.test(m) || m.length > 4000) return res.status(400).json({ error: 'that is not a magnet link' });
+  cinemaLoad(req, res, m);
+});
+app.post('/api/cinema/sub', requireUser, rawBody('3mb'), (req, res) => {
+  if (!cinemaGate(req, res)) return;
+  try { res.json({ id: cinema.addSub(req.session.user, String(req.query.name || ''), req.body, String(req.query.label || '')) }); }
+  catch (e) { res.status(400).json({ error: e.message }); }
+});
+
 // ── polls: one at a time, opened by a sysop, voted live ──
 let poll = null; // { id, q, options: [{ text, votes: Set(name) }], by, open }
 function pollFor(viewer) {
@@ -792,7 +833,7 @@ const inCall = new Map(); // username → callId (member or ringing)
 
 const roomState = c => ({
   callId: c.id,
-  members: [...c.members.values()].map(m => ({ sid: m.socket.id, name: m.name })),
+  members: [...c.members.values()].map(m => ({ sid: m.socket.id, name: m.name, mute: m.mute || '' })), // mute: '' | 'mic' | 'deaf'
   invited: [...c.invited.keys()],
 });
 function tellRoom(c, ev, data, except) {
@@ -841,7 +882,9 @@ const vcTries = new Map(); // `${name}:${id}` → [times of wrong passwords]
 const lastChannel = new Map();
 const channelInfo = ch => {
   const c = calls.get(ch.callId);
-  return { id: ch.id, name: ch.name, owner: ch.owner, locked: !!ch.pw, members: c ? [...new Set([...c.members.values()].map(m => m.name))] : [] };
+  const status = {};
+  if (c) for (const m of c.members.values()) if (m.mute) status[m.name] = m.mute;
+  return { id: ch.id, name: ch.name, owner: ch.owner, locked: !!ch.pw, members: c ? [...new Set([...c.members.values()].map(m => m.name))] : [], status };
 };
 function channelChanged(c) {
   const ch = channels.get(c.channel);
@@ -1015,7 +1058,8 @@ async function resolveTracks(raw) {
   try { u = new URL(String(raw).trim()); } catch { throw new Error('that is not a link'); }
   if (!/^https?:$/.test(u.protocol)) throw new Error('that is not a link');
   const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
-  if (/(^|\.)spotify\.(com|link)$/.test(host) || host === 'spotify.app.link') throw new Error('spotify is blocked here: use youtube, soundcloud or bandcamp');
+  if (/(^|\.)spotify\.(com|link)$/.test(host) || host === 'spotify.app.link') throw new Error('spotify is blocked here: use youtube or soundcloud');
+  if (/(^|\.)bandcamp\.com$/.test(host)) throw new Error('bandcamp is blocked here: use youtube or soundcloud');
   const many = await resolveList(u, host);
   if (many) {
     if (!many.tracks.length) throw new Error('that list is empty (or nothing in it can be played)');
@@ -1089,7 +1133,7 @@ async function resolveTrack(raw) {
       embed: `https://bandcamp.com/EmbeddedPlayer/${kind}=${props.item_id}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/`,
     };
   }
-  throw new Error('only youtube, soundcloud and bandcamp links');
+  throw new Error('only youtube and soundcloud links');
 }
 
 const jamNames = j => [...new Set(j.sockets.values())];
@@ -1357,6 +1401,15 @@ io.on('connection', socket => {
   });
 
   socket.on('call:hangup', () => leaveCall(socket, 'hung up'));
+
+  // who has muted their mic / their headset: shown next to their name in the call and in the channel list
+  socket.on('call:status', ({ callId, mic, deaf } = {}) => {
+    const c = calls.get(callId), m = c?.members.get(socket.id);
+    if (!m) return;
+    m.mute = deaf ? 'deaf' : mic ? 'mic' : '';
+    tellRoom(c, 'call:state', roomState(c));
+    if (c.channel) channelChanged(c);
+  });
 
   // cameras: like screens, the server only tells the room whose camera is on
   socket.on('call:cam', ({ callId, on } = {}) => {

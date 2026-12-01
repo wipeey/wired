@@ -110,7 +110,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
           <span class="jam-vol"><span class="whisper">vol</span><input type="range" min="0" max="100" step="1" aria-label="jam volume"></span>
         </div>
         <form class="jam-add" autocomplete="off">
-          <input class="jam-url" placeholder="youtube / soundcloud / bandcamp link" spellcheck="false">
+          <input class="jam-url" placeholder="youtube / soundcloud link" spellcheck="false">
           <button class="w95btn jam-now" type="button" title="play it right away">Play</button>
           <button class="w95btn" type="submit" title="add it to the queue">Add</button>
         </form>
@@ -177,7 +177,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     q('.jam-seek').disabled = !can || !st.current || (st.current.provider === 'bandcamp' && !st.current.stream);
     q('.jam-url').disabled = !can;
     q('.jam-add').querySelectorAll('button').forEach(b => (b.disabled = !can));
-    q('.jam-url').placeholder = can ? 'youtube / soundcloud / bandcamp link' : `only ${st.host} picks the music`;
+    q('.jam-url').placeholder = can ? 'youtube / soundcloud link' : `only ${st.host} picks the music`;
     q('.jam-note').textContent = !st.current ? ''
       : st.current.provider === 'bandcamp' && !st.current.stream ? 'this bandcamp page has no stream: press ▶ on its player yourself.'
       : st.current.provider === 'spotify' ? 'spotify plays whole tracks only if you are logged into spotify in this browser (30 s otherwise).'

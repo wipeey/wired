@@ -177,3 +177,55 @@
 .ng-opts summary { cursor: pointer; color: var(--mg-gold); text-transform: uppercase; letter-spacing: 0.12em; font-size: 11px; margin-bottom: 6px; }
 .ng-opts[open] summary { margin-bottom: 8px; }
 .ng-opts .opts { max-height: 28vh; overflow-y: auto; padding-right: 4px; }
+
+/* ── cinema: a big dark screen, controls that fade when the mouse is still ── */
+.mgwin.bare { background: #000; }
+.mgwin.bare .wwin-body { padding: 0; max-height: none; overflow: hidden; background: #000; }
+.mg-stage.bare { padding: 0; margin: 0; background: #000; box-shadow: none; min-height: 0; display: block; }
+.cin { position: relative; aspect-ratio: 16 / 9; width: 100%; background: #000; color: var(--mg-text); font: 12px/1.4 var(--font); outline: none; overflow: hidden; user-select: none; }
+.cin:fullscreen { aspect-ratio: auto; width: 100vw; height: 100vh; }
+.cin-video { position: absolute; inset: 0; width: 100%; height: 100%; background: #000; object-fit: contain; }
+.cin-video::cue { font: 600 clamp(15px, 2.6vw, 30px)/1.3 sans-serif; color: #fff; background: rgba(0, 0, 0, 0.65); }
+.cin-top, .cin-bottom { position: absolute; left: 0; right: 0; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 8px 12px; transition: opacity 0.35s; }
+.cin-top { top: 0; background: linear-gradient(#000c, #0000); }
+.cin-bottom { bottom: 14px; flex-direction: column; align-items: stretch; gap: 4px; padding-top: 22px; background: linear-gradient(#0000, #000d); }
+.cin.nofilm .cin-bottom { display: none; }
+.cin.idle .cin-top, .cin.idle .cin-bottom { opacity: 0; pointer-events: none; }
+.cin.idle { cursor: none; }
+.cin-title { font-size: 13px; letter-spacing: 0.08em; color: var(--mg-gold); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; text-shadow: 1px 1px 0 #000; }
+.cin-viewers { color: var(--mg-dim); font-size: 11px; white-space: nowrap; }
+.cin-b { padding: 3px 9px; font-size: 11px; }
+.cin-b.on { color: var(--mg-gold); }
+.cin-row { display: flex; align-items: center; gap: 8px; }
+.cin-sp { flex: 1; }
+.cin-time { font-variant-numeric: tabular-nums; color: var(--mg-text); font-size: 12px; margin-left: 6px; }
+.cin-seek, .cin-vol { accent-color: var(--mg-gold); cursor: pointer; }
+.cin-seek { width: 100%; height: 12px; margin: 0; }
+.cin-vol { width: 90px; }
+.cin-msg { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 30px; text-align: center; font-size: 15px; color: var(--mg-text); text-shadow: 2px 2px 0 #000; pointer-events: none; }
+.cin-msg[hidden] { display: none; }
+.cin-join { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 14px 24px; font-size: 16px; }
+.cin-join[hidden] { display: none; }
+.cin-dl { position: absolute; left: 0; right: 0; bottom: 0; height: 14px; z-index: 4; background: rgba(0, 0, 0, 0.75); border-top: 1px solid #1f1f4a; }
+.cin-dl[hidden] { display: none; }
+.cin-dl-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--mg-cyan); opacity: 0.55; transition: width 0.8s linear; }
+.cin-dl.done .cin-dl-fill { background: var(--mg-green); }
+.cin-dl-text { position: absolute; inset: 0; display: grid; place-items: center; font-size: 10px; letter-spacing: 0.06em; color: #fff; text-shadow: 1px 1px 0 #000; white-space: nowrap; overflow: hidden; }
+.cin-menu { position: absolute; z-index: 6; right: 12px; bottom: 64px; width: min(280px, 80%); max-height: 60%; overflow-y: auto; padding: 8px; background: var(--mg-panel); box-shadow: 0 0 0 2px var(--mg-dark), 0 0 0 4px var(--mg-line); display: grid; gap: 4px; }
+.cin-menu[hidden] { display: none; }
+.cin-mh { margin: 0 0 2px; color: var(--mg-cyan); text-transform: uppercase; font-size: 10px; letter-spacing: 0.12em; }
+.cin-mi { text-align: left; padding: 4px 8px; width: 100%; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cin-mi.on { color: var(--mg-gold); }
+.cin-mrow { display: flex; gap: 4px; }
+.cin-mx { padding: 2px 8px; }
+.cin-mdelay { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: var(--mg-dim); font-size: 11px; }
+.cin-mdelay span { flex: 1; }
+.cin-load { position: absolute; inset: 0; z-index: 7; display: grid; place-items: center; background: rgba(0, 0, 0, 0.8); }
+.cin-load[hidden] { display: none; }
+.cin-loadbox { width: min(440px, 88%); display: grid; gap: 10px; padding: 16px; background: var(--mg-panel); box-shadow: 0 0 0 2px var(--mg-dark), 0 0 0 4px var(--mg-line); }
+.cin-loadbox h3 { margin: 0; color: var(--mg-gold); letter-spacing: 0.12em; text-transform: uppercase; font-size: 13px; }
+.cin-loadbox input { color: var(--mg-text); background: var(--mg-dark); border: 2px solid #3a3a80; padding: 6px; font: inherit; }
+.cin-warn { margin: 0; color: var(--mg-red); font-size: 11px; }
+.cin-warn[hidden] { display: none; }
+.cin-ls { margin: 0; color: var(--mg-red); min-height: 1em; font-size: 11px; }
+.cin-lb { display: flex; gap: 8px; justify-content: flex-end; }

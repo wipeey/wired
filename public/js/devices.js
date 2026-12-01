@@ -25,5 +25,21 @@ window.WDevices = (() => {
     const id = pref('out');
     try { if (target.setSinkId) await target.setSinkId(id || ''); } catch (e) { console.warn('[devices] speakers unavailable', e); }
   }
-  return { pref, set, exact, list, unlock, route };
+
+  // ── voice detection: send sound only while you speak ──
+  // The level is on a 0–100 scale (−70 dB … −20 dB) so the meter in Settings and the threshold are directly comparable.
+  const vad = {
+    on: () => localStorage.getItem('wired.vad.on') === '1',
+    threshold: () => Math.max(0, Math.min(100, +(localStorage.getItem('wired.vad.th') ?? 30))),
+    setOn: v => localStorage.setItem('wired.vad.on', v ? '1' : '0'),
+    setThreshold: v => localStorage.setItem('wired.vad.th', String(Math.round(v))),
+    level(analyser, buf) { // loudness of what the analyser hears now, 0–100
+      analyser.getFloatTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) sum += buf[i] * buf[i];
+      const db = 20 * Math.log10(Math.sqrt(sum / buf.length) || 1e-6);
+      return Math.max(0, Math.min(100, ((db + 70) / 50) * 100));
+    },
+  };
+  return { pref, set, exact, list, unlock, route, vad };
 })();
