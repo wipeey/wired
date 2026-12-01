@@ -612,7 +612,7 @@
     document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.tab === tab)));
     if (tab === 'voice') {
       $('users').replaceChildren(...WChannels.renderList());
-      $('count').textContent = pad(WChannels.count());
+      $('count').textContent = '';
       return;
     }
     if (tab === 'jams') {

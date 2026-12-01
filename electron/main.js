@@ -30,7 +30,9 @@ function load() {
 
 function create() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 720, minHeight: 520, backgroundColor: '#05060d', title: 'Wired', icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true,
+    width: 1360, height: 860, minWidth: 720, minHeight: 520, backgroundColor: '#05060d', titleBarStyle: 'hidden', trafficLightPosition: { x: 16, y: 13 },
+    titleBarOverlay: process.platform === 'darwin' ? false : { color: '#050506', symbolColor: '#c8b993', height: 40 },
+    title: 'Wired', icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   win.on('page-title-updated', e => e.preventDefault()); // the title stays "Wired" (the page's own shows unread counts in the tab)
@@ -106,6 +108,11 @@ app.whenReady().then(() => {
     return {};
   });
   ipcMain.on('desktop:change-server', () => connectScreen());
+  ipcMain.on('desktop:titlebar', (_e, o) => { // the page tells the window controls the theme's colours
+    const hex = c => (/^#[0-9a-f]{3,8}$/i.test(String(c)) ? c : null);
+    if (process.platform === 'darwin' || !win || !hex(o?.color) || !hex(o?.symbolColor)) return;
+    try { win.setTitleBarOverlay({ color: o.color, symbolColor: o.symbolColor, height: 40 }); } catch {}
+  });
   ipcMain.on('desktop:check-updates', () => checkUpdates(true));
 
   Menu.setApplicationMenu(Menu.buildFromTemplate([

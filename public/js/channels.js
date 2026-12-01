@@ -32,7 +32,7 @@ window.WChannels = (() => {
       const here = mine(ch);
       const li = el('li', 'vc-chan' + (here ? ' here' : ''));
       li.title = here ? 'you are in this channel' : 'double-click to join';
-      li.append(el('span', 'vc-ico', ch.locked ? '▣' : '▤'), el('span', 'vc-name', ch.name), el('span', 'vc-n', ch.members.length ? String(ch.members.length) : ''));
+      li.append(el('span', 'vc-ico', ch.locked ? '▣' : '▤'), el('span', 'vc-name', ch.name));
       const acts = el('span', 'vc-acts');
       if (here) acts.append(act('✕', 'leave the channel', () => calls.hangup()));
       else acts.append(act('›', 'join', () => join(ch)));
