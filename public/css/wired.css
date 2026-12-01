@@ -591,3 +591,14 @@ html[data-theme="mono"]     { --pink: #e8e8e8; --pink-dim: #777; --bone: #cfcfcf
 .set-select { width: 100%; padding: 5px 6px; color: inherit; background: rgba(0, 0, 0, 0.4); border: 1px solid var(--line, #3a2a30); font: inherit; }
 .set-preview { width: 100%; max-height: 200px; background: #000; object-fit: cover; }
 #callActions .w95btn.off { color: #ff7a90; border-color: #ff7a90; }
+
+/* call controls as icons */
+#callActions { gap: 6px; justify-content: center; }
+#callActions .w95btn.ibtn { display: inline-grid; place-items: center; width: 38px; height: 34px; padding: 0; }
+#callActions .w95btn.ibtn svg { display: block; }
+#callActions .w95btn.ibtn.off { border-color: #ff7a90; background: rgba(255, 122, 144, 0.12); }
+#callActions .w95btn.ibtn.on { border-color: var(--accent, #7fe3ff); background: rgba(127, 227, 255, 0.12); }
+
+/* no scroll bar anywhere: things still scroll (wheel, touch, keys), they just do not show one */
+* { scrollbar-width: none !important; }
+*::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }

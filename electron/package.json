@@ -1,7 +1,7 @@
 {
   "name": "wired-desktop",
   "productName": "Wired",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Wired, in its own window (Windows, macOS, Linux)",
   "author": "wipeey",
   "homepage": "https://github.com/wipeey/wired",
@@ -15,6 +15,9 @@
     "dist:win": "electron-builder --win --publish never",
     "dist:mac": "electron-builder --mac --publish never"
   },
+  "dependencies": {
+    "electron-updater": "^6.3.9"
+  },
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
@@ -25,10 +28,11 @@
     "directories": { "output": "dist" },
     "files": ["main.js", "preload.js", "connect.html", "config.json", "package.json", "build/icon.png"],
     "icon": "build/icon.png",
+    "publish": [{ "provider": "generic", "url": "https://github.com/wipeey/wired/releases/latest/download" }],
     "artifactName": "Wired-${os}-${arch}.${ext}",
     "linux": { "target": ["AppImage", "deb"], "category": "Network", "maintainer": "wipeey" },
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
     "nsis": { "oneClick": true, "perMachine": false },
-    "mac": { "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }], "category": "public.app-category.social-networking" }
+    "mac": { "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }, { "target": "zip", "arch": ["x64", "arm64"] }], "category": "public.app-category.social-networking" }
   }
 }

@@ -31,6 +31,7 @@
     /* faint scanlines over everything */
     body::after { content: ''; position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px); }
   </style>
+<style>*{scrollbar-width:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}</style>
 </head>
 <body>
   <div class="m-vol"><button type="button" aria-label="sound on — click to silence">♪</button><input type="range" min="0" max="100" step="1" aria-label="volume"><output></output></div>

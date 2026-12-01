@@ -160,10 +160,12 @@ app.get('/api/downloads', async (req, res) => {
     return { ...f, size: 0, available: ok, url: ok ? `${DL_RELEASE}/${f.name}` : null };
   })) });
 });
+// installers, and what the desktop app's updater reads next to them (latest*.yml, blockmaps, the mac zips)
+const DL_FILE_RE = /^(latest(-mac|-linux)?\.yml|Wired-[\w.-]+\.(exe|dmg|zip|AppImage|deb)(\.blockmap)?)$/;
 app.get('/downloads/files/:name', (req, res) => {
-  const f = DL_FILES.find(x => x.name === req.params.name);
-  if (!f) return res.status(404).end();
-  res.download(path.join(DL_DIR, f.name), f.name, err => { if (err && !res.headersSent) res.status(404).end(); });
+  if (!DL_FILE_RE.test(req.params.name)) return res.status(404).end();
+  res.set('Cache-Control', req.params.name.endsWith('.yml') ? 'no-cache' : 'public, max-age=300');
+  res.download(path.join(DL_DIR, req.params.name), req.params.name, err => { if (err && !res.headersSent) res.status(404).end(); });
 });
 app.get('/', (req, res) => res.redirect(req.session.user ? '/chat' : '/login'));
 app.get('/login', (req, res) => (req.session.user ? res.redirect('/chat') : page('login.html')(req, res)));

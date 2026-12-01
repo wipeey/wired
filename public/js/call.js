@@ -33,14 +33,17 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     $('callLive').hidden = !live;
     if (!live) $('callPick').hidden = true;
     phoneIcon(ring);
-    $('callActions').replaceChildren(...actions.map(({ label, fn, primary }) => {
-      const b = document.createElement('button');
-      b.className = 'w95btn' + (primary ? ' primary' : '');
-      b.textContent = label;
-      b.addEventListener('click', fn);
-      return b;
-    }));
+    $('callActions').replaceChildren(...actions.map(actionButton));
     win.hidden = false;
+  }
+  // a call control: an icon button when it has an icon (the label becomes its tooltip), a text button otherwise
+  function actionButton({ label, fn, primary, cls, icon }) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'w95btn' + (primary ? ' primary' : '') + (cls ? ` ${cls}` : '') + (icon ? ' ibtn' : '');
+    if (icon) { b.append(WIcon.make(icon, 2)); b.title = label; b.ariaLabel = label; } else b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
   }
   const sub = text => ($('callSub').textContent = text);
 
@@ -400,25 +403,20 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
 
   function liveActions() {
+    const mute = call?.micOff || call?.deaf, deaf = call?.deaf;
     return [
-      { label: call?.micOff || call?.deaf ? 'Unmute mic' : 'Mute mic', fn: toggleMic, cls: call?.micOff || call?.deaf ? 'off' : '' },
-      { label: call?.deaf ? 'Undeafen' : 'Deafen', fn: toggleDeaf, cls: call?.deaf ? 'off' : '' },
-      { label: 'Add…', fn: togglePick },
-      { label: 'Voice…', fn: () => WVoice.open() },
-      { label: call?.cam ? 'Cam off' : 'Cam', fn: () => (call?.cam ? stopCam() : startCam()) },
-      { label: call?.screen ? 'Stop sharing' : 'Share screen', fn: () => (call?.screen ? stopShare() : startShare()) },
-      { label: 'Hang up', fn: () => hangup(), primary: true },
+      { label: mute ? 'Unmute mic' : 'Mute mic', icon: mute ? 'micoff' : 'mic', fn: toggleMic, cls: mute ? 'off' : '' },
+      { label: deaf ? 'Undeafen' : 'Deafen (mutes your mic too)', icon: deaf ? 'headsetoff' : 'headset', fn: toggleDeaf, cls: deaf ? 'off' : '' },
+      { label: 'Add someone', icon: 'plus', fn: togglePick },
+      { label: 'Voice changer', icon: 'wave', fn: () => WVoice.open() },
+      { label: call?.cam ? 'Camera off' : 'Camera', icon: call?.cam ? 'camoff' : 'cam', fn: () => (call?.cam ? stopCam() : startCam()), cls: call?.cam ? 'on' : '' },
+      { label: call?.screen ? 'Stop sharing' : 'Share screen', icon: 'screen', fn: () => (call?.screen ? stopShare() : startShare()), cls: call?.screen ? 'on' : '' },
+      { label: 'Hang up', icon: 'hangup', fn: () => hangup(), primary: true },
     ];
   }
   function refreshActions() {
     if (!call?.id) return;
-    $('callActions').replaceChildren(...liveActions().map(({ label, fn, primary, cls }) => {
-      const b = document.createElement('button');
-      b.className = 'w95btn' + (primary ? ' primary' : '') + (cls ? ` ${cls}` : '');
-      b.textContent = label;
-      b.addEventListener('click', fn);
-      return b;
-    }));
+    $('callActions').replaceChildren(...liveActions().map(actionButton));
   }
 
   // ── cameras: a tile each, in a grid inside the call window ──

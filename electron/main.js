@@ -1,7 +1,8 @@
 // WIRED — desktop app. A window onto your Wired server, with microphone, camera and screen sharing allowed.
 // The server address comes from (in order): the WIRED_URL environment variable, the one saved by the connect screen,
 // or config.json shipped inside the app. Menu → "Change server" brings the connect screen back.
-const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer } = require('electron');
+const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer, dialog } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const path = require('path');
 
@@ -52,6 +53,35 @@ function create() {
   load();
 }
 
+
+// ── updates: read from the latest GitHub release of the (public) repo, where the build workflow puts latest*.yml next to the installers.
+// WIRED_UPDATE_URL overrides it (for example to serve the files from your own server). ──
+// Windows and Linux (AppImage) update themselves; macOS builds are not signed, so there the app only says a new
+// version exists and opens the downloads page.
+let updateAsked = false;
+function checkUpdates(manual = false) {
+  const base = serverUrl();
+  if (!base || !app.isPackaged) return manual && dialog.showMessageBox(win, { message: 'updates only work in the installed app.' });
+  autoUpdater.setFeedURL({ provider: 'generic', url: process.env.WIRED_UPDATE_URL || 'https://github.com/wipeey/wired/releases/latest/download' });
+  autoUpdater.autoDownload = process.platform !== 'darwin';
+  autoUpdater.autoInstallOnAppQuit = true;
+  autoUpdater.removeAllListeners();
+  autoUpdater.on('update-available', info => {
+    if (process.platform !== 'darwin') return;
+    if (updateAsked && !manual) return;
+    updateAsked = true;
+    dialog.showMessageBox(win, { type: 'info', message: `Wired ${info.version} is available`, detail: 'Download the new version from the downloads page.', buttons: ['Open downloads', 'Later'], defaultId: 0 })
+      .then(r => { if (r.response === 0) shell.openExternal(`${base}/downloads`); });
+  });
+  autoUpdater.on('update-not-available', () => { if (manual) dialog.showMessageBox(win, { message: `Wired ${app.getVersion()} is up to date.` }); });
+  autoUpdater.on('update-downloaded', info => {
+    dialog.showMessageBox(win, { type: 'info', message: `Wired ${info.version} is ready`, detail: 'Restart now to finish the update, or it installs when you quit.', buttons: ['Restart now', 'Later'], defaultId: 0 })
+      .then(r => { if (r.response === 0) autoUpdater.quitAndInstall(); });
+  });
+  autoUpdater.on('error', e => { console.warn('[updater]', e?.message || e); if (manual) dialog.showMessageBox(win, { type: 'warning', message: 'could not check for updates', detail: String(e?.message || e).slice(0, 300) }); });
+  autoUpdater.checkForUpdates().catch(() => {});
+}
+
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.whenReady().then(() => {
   const ses = session.defaultSession;
@@ -76,10 +106,12 @@ app.whenReady().then(() => {
     return {};
   });
   ipcMain.on('desktop:change-server', () => connectScreen());
+  ipcMain.on('desktop:check-updates', () => checkUpdates(true));
 
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Wired', submenu: [
       { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: () => win?.webContents.reload() },
+      { label: 'Check for updates…', click: () => checkUpdates(true) },
       { label: 'Change server…', accelerator: 'CmdOrCtrl+Shift+S', click: () => win && connectScreen() },
       { label: 'Fullscreen', accelerator: 'F11', click: () => win?.setFullScreen(!win.isFullScreen()) },
       { type: 'separator' }, { role: 'quit' },
@@ -88,6 +120,8 @@ app.whenReady().then(() => {
     { label: 'View', submenu: [{ role: 'zoomIn' }, { role: 'zoomOut' }, { role: 'resetZoom' }, { role: 'toggleDevTools' }] },
   ]));
   create();
+  setTimeout(() => checkUpdates(), 15_000);
+  setInterval(() => checkUpdates(), 4 * 3_600_000);
   app.on('activate', () => { if (!BrowserWindow.getAllWindows().length) create(); });
 });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

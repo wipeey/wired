@@ -13,6 +13,7 @@ window.WSettings = (() => {
   ];
   const FS = { min: 10, max: 20, def: 13 };
   const CW = { min: 55, max: 100, def: 100 };
+  const ZM = { min: 60, max: 160, def: 100 };
 
   function theme(id) {
     if (!THEMES.some(t => t[0] === id)) id = 'wired';
@@ -31,6 +32,14 @@ window.WSettings = (() => {
     localStorage.setItem('wired.chatw', String(pc));
     return pc;
   }
+  // the zoom of the whole app (desktop app: the window's own zoom, so layout and text scale together)
+  function zoom(pc) {
+    pc = Math.max(ZM.min, Math.min(ZM.max, Math.round(+pc) || ZM.def));
+    localStorage.setItem('wired.zoom', String(pc));
+    window.wiredDesktop?.setZoom(pc / 100);
+    return pc;
+  }
+  if (window.wiredDesktop) zoom(get('zoom', ZM.def));
   theme(get('theme', 'wired'));
   chatSize(get('chatfs', FS.def));
   chatWidth(get('chatw', CW.def));
@@ -63,6 +72,14 @@ window.WSettings = (() => {
     slider('text size', { min: FS.min, max: FS.max, read: () => +root.style.getPropertyValue('--chat-fs').replace('px', '') || FS.def, write: chatSize, show: v => `${v}px` });
     slider('width', { min: CW.min, max: CW.max, read: () => +root.style.getPropertyValue('--chat-w') || CW.def, write: chatWidth, show: v => `${v}%` });
 
+    if (window.wiredDesktop) {
+      body.append(el('p', 'set-h', 'app'));
+      slider('zoom', { min: ZM.min, max: ZM.max, read: () => +get('zoom', ZM.def), write: v => localStorage.setItem('wired.zoom', String(v)), show: v => `${v}%`,
+        after: () => zoom(get('zoom', ZM.def)) }); // applied on release: zooming under the slider would move it
+      const upd = Object.assign(el('button', 'w95btn', 'Check for updates'), { type: 'button' });
+      upd.addEventListener('click', () => window.wiredDesktop.checkUpdates());
+      body.append(upd, el('p', 'whisper set-n', `Wired desktop ${window.wiredDesktop.version}: updates are checked on start and every few hours.`));
+    }
     body.append(el('p', 'set-h', 'theme'));
     const themes = el('div', 'set-themes');
     const paintThemes = () => themes.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === root.dataset.theme)));
@@ -77,7 +94,7 @@ window.WSettings = (() => {
     body.append(themes);
     win.reset = () => {
       WVol.setMix('ambient', 100); WVol.setMix('sfx', 100);
-      chatSize(FS.def); chatWidth(CW.def); theme('wired');
+      chatSize(FS.def); chatWidth(CW.def); theme('wired'); if (window.wiredDesktop) zoom(ZM.def);
       paints.forEach(p => p()); paintThemes();
     };
   }
