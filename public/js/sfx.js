@@ -47,9 +47,36 @@
     });
   }
 
+  // headset and mic switches: short soft blips, made here (no file). Falling = off, rising = on.
+  const BLIPS = {
+    deafen: [[660, 0], [440, 0.09]],
+    undeafen: [[440, 0], [660, 0.09]],
+    mute: [[520, 0]],
+    unmute: [[700, 0]],
+  };
+  function blip(name) {
+    const v = level();
+    if (!v) return;
+    ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume?.();
+    const t0 = ctx.currentTime + 0.02;
+    for (const [f, at] of BLIPS[name]) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t0 + at);
+      g.gain.linearRampToValueAtTime(0.22 * v, t0 + at + 0.01);
+      g.gain.linearRampToValueAtTime(0, t0 + at + 0.085);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0 + at);
+      o.stop(t0 + at + 0.1);
+    }
+  }
+
   window.WSfx = {
     play(name) {
       if (name === 'hangup') return hangup();
+      if (BLIPS[name]) return blip(name);
       const a = sounds[name];
       if (!a || !level()) return;
       a.volume = level();

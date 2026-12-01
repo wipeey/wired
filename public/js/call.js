@@ -782,8 +782,8 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   const applyMic = () => call?.stream?.getAudioTracks().forEach(t => (t.enabled = !(call.micOff || call.deaf)));
   function toggleMic() {
     if (!call?.stream) return;
-    if (call.deaf) { call.deaf = false; call.micOff = false; applyDeaf(); } // unmuting while deafened brings the headset back too
-    else call.micOff = !call.micOff;
+    if (call.deaf) { call.deaf = false; call.micOff = false; applyDeaf(); WSfx.play('undeafen'); } // unmuting while deafened brings the headset back too
+    else { call.micOff = !call.micOff; WSfx.play(call.micOff ? 'mute' : 'unmute'); }
     applyMic();
     renderPeople();
     refreshActions();
@@ -799,7 +799,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     call.deaf = !call.deaf;
     applyDeaf();
     applyMic();
-    WSfx.play(call.deaf ? 'hangup' : 'received');
+    WSfx.play(call.deaf ? 'deafen' : 'undeafen');
     renderPeople();
     refreshActions();
   }
