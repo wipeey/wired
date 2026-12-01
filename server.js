@@ -775,7 +775,9 @@ function cinemaGate(req, res, hostOnly) {
   if (hostOnly && g.host !== name) { res.status(403).json({ error: 'only the host picks the film' }); return null; }
   return g;
 }
-app.get('/cinema/stream', requireUser, (req, res) => { if (cinemaGate(req, res)) cinema.stream(req, res); });
+// (ffmpeg, running on this machine, reads the film through the same route with the film's secret key instead of a session)
+app.get('/cinema/stream', (req, res, next) => (cinema.keyOk(req.query.k) ? cinema.stream(req, res) : next()), requireUser, (req, res) => { if (cinemaGate(req, res)) cinema.stream(req, res); });
+app.get('/cinema/compat', requireUser, (req, res) => { if (cinemaGate(req, res)) cinema.compat(req, res); });
 app.get('/cinema/sub/:id.vtt', requireUser, (req, res) => {
   if (!cinemaGate(req, res)) return;
   const vtt = cinema.sub(req.params.id);
@@ -1599,6 +1601,7 @@ io.on('connection', socket => {
 });
 
 server.listen(PORT, HOST, () => {
+  cinema.setBase(`http://127.0.0.1:${PORT}`); // ffmpeg reads the cinema's film from this very server
   console.log(`· wired is listening on ${HOST}:${PORT}`);
   if (users.admin && bcrypt.compareSync('admin', users.admin.hash))
     console.log('· WARNING: admin still has the default password "admin" — change it from /admin');

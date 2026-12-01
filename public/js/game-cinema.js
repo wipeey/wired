@@ -15,6 +15,7 @@
   const speed = n => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} MB/s` : `${Math.round(n / 1e3)} KB/s`);
   const eta = s => (!s ? '' : s > 3600 ? `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min` : s > 60 ? `${Math.round(s / 60)} min` : `${s} s`);
   const SEEK_BACK = 10, SEEK_FWD = 10;
+  const playable = f => !!f && (f.state === 'downloading' || f.state === 'ready');
 
   G.register('cinema', {
     width: 'min(1280px, 96vw, calc((100vh - 110px) * 16 / 9))',
@@ -24,7 +25,7 @@
 
     mount(stage, ctx) {
       const { el, btn } = ctx;
-      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
+      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, base: 0, compat: false, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
       const S = c.S;
 
       const root = c.root = el('div', 'cin');
@@ -52,7 +53,7 @@
       // ── bottom: seek bar and controls ──
       const bottom = el('div', 'cin-bottom');
       c.seek = Object.assign(el('input', 'cin-seek'), { type: 'range', min: 0, max: 0, step: 0.1, value: 0 });
-      c.seek.addEventListener('input', () => { S.drag = true; c.time.textContent = `${t2(+c.seek.value)} / ${t2(v.duration)}`; });
+      c.seek.addEventListener('input', () => { S.drag = true; c.time.textContent = `${t2(+c.seek.value)} / ${t2(dur())}`; });
       c.seek.addEventListener('change', () => { S.drag = false; control({ seek: +c.seek.value }); });
       const row = el('div', 'cin-row');
       c.playBtn = btn('▶', () => control({ play: !c.g?.playing }), 'cin-b cin-play');
@@ -83,12 +84,20 @@
       stage.append(root);
 
       // ── the film: what the player says ──
-      v.addEventListener('loadedmetadata', () => { c.seek.max = Number.isFinite(v.duration) ? v.duration : 0; applyState(true); });
-      v.addEventListener('durationchange', () => { c.seek.max = Number.isFinite(v.duration) ? v.duration : 0; });
+      v.addEventListener('loadedmetadata', () => { c.seek.max = dur() || 0; applyState(true); });
+      v.addEventListener('durationchange', () => { c.seek.max = dur() || 0; });
       v.addEventListener('waiting', () => { c.buffering = true; paintMsg(); });
       v.addEventListener('playing', () => { c.buffering = false; paintMsg(); });
       v.addEventListener('canplay', () => { c.buffering = false; paintMsg(); });
-      v.addEventListener('error', () => { c.vErr = v.error?.code === 4 ? 'this browser cannot play that format (or its sound / video codec)' : 'the film stopped loading'; paintMsg(); });
+      v.addEventListener('error', () => {
+        if (!v.getAttribute('src')) return;
+        // the browser cannot play it as it is: ask the server to convert it (if it can), from where we are
+        if (!S.compat && c.g?.film?.compat) { S.compat = true; c.vErr = ''; loadSrc(Math.max(0, pos() || expected())); paintMsg(); return; }
+        c.vErr = v.error?.code === 4
+          ? (c.g?.film?.compat ? 'this film cannot be played (even converted)' : 'this browser cannot play that format (or its sound / video codec). the server has no ffmpeg to convert it.')
+          : 'the film stopped loading';
+        paintMsg();
+      });
       v.addEventListener('click', () => control({ play: !c.g?.playing }));
       v.addEventListener('dblclick', () => c.fsBtn.click());
       setVol();
@@ -120,14 +129,33 @@
       c.timers.push(clear(setInterval(() => drift(), 1500)));
       c.timers.push(() => window.WAmbience?.duck(false));
       window.WAmbience?.duck(true); // the background music steps aside for the film
+      document.documentElement.classList.add('cinema-on'); // and the CRT scanlines leave the screen
+      c.timers.push(() => document.documentElement.classList.remove('cinema-on'));
 
       // ── helpers closed over c ──
       function clear(id) { return () => clearInterval(id); }
+      // position in the film = where the converted stream started + the player's time (always 0 base when not converted)
+      function pos() { return S.base + (v.currentTime || 0); }
+      function dur() { const d = S.compat ? c.g?.film?.duration : v.duration; return Number.isFinite(d) && d > 0 ? d : 0; }
+      function loadSrc(base) {
+        S.base = S.compat ? Math.max(0, base) : 0;
+        v.src = S.compat ? `/cinema/compat?f=${c.g.film.id}&t=${S.base.toFixed(1)}` : `/cinema/stream?f=${c.g.film.id}`;
+        v.load();
+        if (S.compat) { c.buffering = true; paintMsg(); }
+      }
+      // a seek: inside what the player has, the player; outside it (converted stream), a new stream from there
+      function setPos(t) {
+        if (!S.compat) { try { v.currentTime = t; } catch {} return; }
+        const rel = t - S.base;
+        const b = v.buffered, end = b.length ? b.end(b.length - 1) : 0;
+        if (v.readyState >= 1 && rel >= 0 && rel < end - 0.5) { try { v.currentTime = rel; } catch {} }
+        else { S.seq = -1; loadSrc(t); }
+      }
       function setVol() { v.volume = Math.min(1, (S.vol / 100) * Math.max(0.05, WVol.get() * 1.4)); v.muted = S.vol === 0; }
       c.timers.push(WVol.on(setVol));
       function control(a) {
         const g = c.g;
-        if (!g || g.film?.state !== 'downloading') return;
+        if (!g || !playable(g.film)) return;
         if (!(g.control === 'all' || ctx.full.isHost)) return ctx.flash?.('only the host controls the film');
         ctx.send(a);
       }
@@ -139,29 +167,32 @@
       // follow the server: a command (seq changed) re-aligns at once, the rest is gentle drift correction
       function applyState(force) {
         const g = c.g;
-        if (!g?.film || g.film.state !== 'downloading') return;
-        if (S.loaded !== g.film.id) { S.loaded = g.film.id; S.sub = null; v.src = `/cinema/stream?f=${g.film.id}`; v.load(); c.vErr = ''; }
+        if (!g?.film || !playable(g.film)) return;
+        // the server knows what is inside the film: one that no browser plays as it is starts in converted mode
+        if (g.film.convert && g.film.compat && !S.compat && S.loaded !== g.film.id) S.compat = true;
+        if (S.loaded !== g.film.id) { S.loaded = g.film.id; S.sub = null; c.vErr = ''; loadSrc(S.compat ? expected() : 0); }
+        else if (!S.compat && g.film.convert && g.film.compat) { S.compat = true; loadSrc(Math.max(0, expected())); }
         if (v.readyState < 1) return; // metadata first: applyState runs again when it arrives
         if (force || g.seq !== S.seq) {
           S.seq = g.seq;
           const exp = expected();
-          if (!g.playing || Math.abs(v.currentTime - exp) > 0.7) { try { v.currentTime = exp; } catch {} }
+          if (!g.playing || Math.abs(pos() - exp) > 0.7) setPos(exp);
           if (g.playing) { if (!S.blocked) play(); } else v.pause();
         }
       }
       c.applyState = applyState;
       function drift() {
         const g = c.g;
-        if (!g?.film || g.film.state !== 'downloading' || v.readyState < 1 || S.blocked) return;
+        if (!g?.film || !playable(g.film) || v.readyState < 1 || S.blocked) return;
         if (g.playing) {
           if (v.paused && !v.ended) play();
-          if (!v.seeking && Math.abs(v.currentTime - expected()) > 1.5) { try { v.currentTime = expected(); } catch {} }
+          if (!v.seeking && Math.abs(pos() - expected()) > 1.5) setPos(expected());
         } else if (!v.paused) v.pause();
       }
       function tick() {
         const g = c.g;
         if (!g) return;
-        if (!S.drag) { c.seek.value = v.currentTime || 0; c.time.textContent = `${t2(v.currentTime)} / ${t2(v.duration)}`; }
+        if (!S.drag) { c.seek.max = dur() || 0; c.seek.value = pos() || 0; c.time.textContent = `${t2(pos())} / ${t2(dur())}`; }
         c.playBtn.textContent = g.playing ? '❚❚' : '▶';
         const p = g.film?.progress ?? 0;
         c.seek.style.setProperty('--dl', `${Math.round(p * 100)}%`);
@@ -224,7 +255,7 @@
         items.push(off);
         for (const s of g.subs) {
           const row = el('div', 'cin-mrow');
-          const b = btn(`${s.label}${s.by && s.by !== 'torrent' ? ` · ${s.by}` : ''}`, () => { S.sub = s.id; localStorage.setItem('wired.cin.sublabel', s.label); applySubs(); paintMenu(); }, 'cin-mi' + (S.sub === s.id ? ' on' : ''));
+          const b = btn(`${s.label}${s.by && s.by !== 'torrent' && s.by !== 'film' ? ` · ${s.by}` : ''}`, () => { S.sub = s.id; localStorage.setItem('wired.cin.sublabel', s.label); applySubs(); paintMenu(); }, 'cin-mi' + (S.sub === s.id ? ' on' : ''));
           row.append(b);
           if (s.by === ctx.me || ctx.full.isHost) row.append(btn('×', () => ctx.send({ removeSub: s.id }), 'cin-mx'));
           items.push(row);
@@ -242,7 +273,11 @@
         const add = btn('+ add a subtitle file (.srt / .vtt)', () => file.click(), 'cin-mi add');
         const delay = el('div', 'cin-mdelay');
         delay.append(el('span', '', `sync ${S.delay > 0 ? '+' : ''}${S.delay.toFixed(1)} s`), btn('−', () => { S.delay = Math.round((S.delay - 0.5) * 10) / 10; reDelay(); }, 'cin-mx'), btn('+', () => { S.delay = Math.round((S.delay + 0.5) * 10) / 10; reDelay(); }, 'cin-mx'));
-        c.menu.replaceChildren(el('p', 'cin-mh', 'subtitles (for you only)'), ...items, add, file, delay);
+        const f = g.film;
+        const notes = [];
+        if (f?.subsPending) notes.push(el('p', 'cin-mnote', `${f.subsPending} subtitle track${f.subsPending > 1 ? 's' : ''} inside the film: they appear when the download is complete.`));
+        if (f?.bitmapSubs) notes.push(el('p', 'cin-mnote', `${f.bitmapSubs} picture-based subtitle track${f.bitmapSubs > 1 ? 's' : ''} (DVD / Blu-ray) cannot be used: add an .srt instead.`));
+        c.menu.replaceChildren(el('p', 'cin-mh', 'subtitles (for you only)'), ...items, ...notes, add, file, delay);
       }
       function reDelay() { v.querySelectorAll('track').forEach(shift); paintMenu(); }
       c.paintMenu = paintMenu;
@@ -266,19 +301,19 @@
       c.viewers.title = names.join(', ');
       // the loader: for the host, whenever there is no film (or the last one failed)
       if (!f || f.state === 'error') c.loadPanel.hidden = !host;
-      else if (f.state === 'downloading' || f.state === 'metadata') { if (c.lastFilm !== f.id) c.loadPanel.hidden = true; }
+      else if (playable(f) || f.state === 'metadata') { if (c.lastFilm !== f.id) c.loadPanel.hidden = true; }
       c.lastFilm = f?.id;
-      c.loadPanel.querySelector('.cin-warn').hidden = !f || f.state === 'error';
-      // the download bar
-      const showDl = f && f.state === 'downloading';
+      c.loadPanel.querySelector('.cin-warn').hidden = !((g.library || []).length || (f && f.state === 'downloading' && f.progress < 1));
+      c.paintLibrary(g, ctx);
+      // the download bar: only while the film is still coming (once it is on the server, it goes away for good)
+      const showDl = f && f.state === 'downloading' && f.progress < 1;
       c.dl.hidden = !showDl;
       if (showDl) {
         const pc = Math.round(f.progress * 1000) / 10;
         c.dlFill.style.width = `${f.progress * 100}%`;
-        c.dl.classList.toggle('done', f.progress >= 1);
-        c.dlText.textContent = f.progress >= 1 ? `downloaded · ${size(f.size)}` : `downloading ${pc}% of ${size(f.size)} · ${speed(f.speed)} · ${f.peers} peer${f.peers === 1 ? '' : 's'}${f.eta ? ` · ${eta(f.eta)} left` : ''}`;
+        c.dlText.textContent = `downloading ${pc}% of ${size(f.size)} · ${speed(f.speed)} · ${f.peers} peer${f.peers === 1 ? '' : 's'}${f.eta ? ` · ${eta(f.eta)} left` : ''}`;
       } else if (f?.state === 'metadata') { c.dl.hidden = false; c.dlFill.style.width = '4%'; c.dlText.textContent = 'fetching the torrent…'; }
-      c.root.classList.toggle('nofilm', !showDl);
+      c.root.classList.toggle('nofilm', !playable(f));
       if (f?.warn && !c.warned?.has(f.id)) { (c.warned ||= new Set()).add(f.id); ctx.flash?.(f.warn); }
       c.syncTracks(g);
       c.paintMenu();
@@ -308,7 +343,8 @@
     const file = Object.assign(el('input'), { type: 'file', accept: '.torrent,application/x-bittorrent' });
     const magnet = Object.assign(el('input'), { type: 'text', placeholder: 'or paste a magnet link', spellcheck: false, autocomplete: 'off' });
     const status = el('p', 'cin-ls', '');
-    const warn = el('p', 'cin-warn', 'the film that is loaded now will be deleted from the server.');
+    const warn = el('p', 'cin-warn', 'the download in progress will be cancelled and the film kept on the server is deleted.');
+    const libBox = el('div', 'cin-lib');
     const send = async (url, init) => {
       status.textContent = 'sending…';
       try {
@@ -326,9 +362,28 @@
       else status.textContent = 'choose a .torrent file or paste a magnet link';
     }, 'go');
     const cancel = btn('Cancel', () => { p.hidden = true; }, '');
-    box.append(el('h3', '', 'choose the film'), el('p', 'whisper', 'a .torrent file (15 GB at most). it downloads on the server and plays for everyone while it comes.'), file, magnet, warn, status, el('div', 'cin-lb'));
+    box.append(el('h3', '', 'choose the film'), el('p', 'whisper', 'a .torrent file (15 GB at most). it downloads on the server and plays for everyone while it comes.'), file, magnet, warn, status, el('div', 'cin-lb'), libBox);
     box.querySelector('.cin-lb').append(go, cancel);
     p.append(box);
+    // the library: films already downloaded on the server, ready to play again
+    c.paintLibrary = (g, cx) => {
+      const rows = g.library || [];
+      libBox.hidden = !rows.length;
+      libBox.replaceChildren();
+      if (!rows.length) return;
+      libBox.append(cx.el('p', 'cin-mh', 'the last film downloaded, still on the server'));
+      for (const r of rows) {
+        const row = cx.el('div', 'cin-libr' + (r.current ? ' on' : ''));
+        row.append(cx.el('span', 'cin-libn', r.name), cx.el('span', 'cin-libs', size(r.size)));
+        const play = cx.btn(r.current ? 'playing' : 'Play', () => { cx.send({ library: r.id }); p.hidden = true; }, 'cin-mx');
+        play.disabled = r.current;
+        const del = cx.btn('×', () => { if (confirm(`delete “${r.name}” from the server?`)) cx.send({ deleteFilm: r.id }); }, 'cin-mx');
+        del.disabled = r.current;
+        del.title = 'delete from the server';
+        row.append(play, del);
+        libBox.append(row);
+      }
+    };
     return p;
   }
 })();

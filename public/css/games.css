@@ -229,3 +229,15 @@
 .cin-warn[hidden] { display: none; }
 .cin-ls { margin: 0; color: var(--mg-red); min-height: 1em; font-size: 11px; }
 .cin-lb { display: flex; gap: 8px; justify-content: flex-end; }
+
+.cin-mnote { margin: 2px 0; color: var(--mg-dim); font-size: 10px; line-height: 1.4; }
+
+/* the film is shown as it is: no CRT scanlines over it, no pixelation */
+html.cinema-on body::after { display: none !important; }
+.cin-video { image-rendering: auto; }
+.cin-lib { display: grid; gap: 4px; max-height: 30vh; overflow-y: auto; padding-top: 6px; border-top: 1px solid #3a3a80; }
+.cin-lib[hidden] { display: none; }
+.cin-libr { display: flex; align-items: center; gap: 8px; padding: 2px 4px; }
+.cin-libr.on { background: var(--mg-panel2); }
+.cin-libn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cin-libs { color: var(--mg-dim); font-size: 10px; white-space: nowrap; }
