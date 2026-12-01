@@ -865,7 +865,9 @@ const JAM_LIST_MAX = 100; // tracks taken from one album / playlist link
 const jams = new Map();   // jamId → { id, name, host, mode: 'host'|'all', sockets: Map(socketId → name), queue, current, startedAt, paused, pausedAt }
 const jamOf = new Map();  // socketId → jamId
 
-const UA = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0'; // bandcamp sends anything that looks like a bot round in circles
+// an honest, non-browser user-agent: a fake Firefox one makes bandcamp answer a bot "Client Challenge" (the request does not look like a browser's)
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) WIRED-jam';
+const UA_BROWSER = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0'; // only a second chance
 const unent = t => t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 async function getJSON(url) {
@@ -907,6 +909,11 @@ function bcWhy(html) {
   }
   return `bandcamp did not give that page away (it answered: “${title || 'an empty page'}”)`;
 }
+async function bcPage(url) {
+  const html = await getText(url, {}, 4_000_000);
+  if (/data-tralbum=|bc-page-properties/.test(html)) return html;
+  try { return await getText(url, { 'user-agent': UA_BROWSER }, 4_000_000); } catch { return html; }
+}
 const BC_EMBED = id => `https://bandcamp.com/EmbeddedPlayer/track=${id}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/`;
 // a bandcamp page's own data: every track with its title and the stream its page plays from
 function bcData(html, pageUrl) {
@@ -931,7 +938,7 @@ const bcTrack = (d, t, host) => ({
 async function freshen(t) {
   if (t?.provider !== 'bandcamp' || !t.page || Date.now() - (t.streamAt || 0) < 20 * 60 * 1000) return;
   try {
-    const d = bcData(await getText(t.page), t.page);
+    const d = bcData(await bcPage(t.page), t.page);
     const f = d?.tracks.find(x => x.trackId === t.trackId) || d?.tracks[0];
     if (f?.stream) { t.stream = f.stream; t.streamAt = Date.now(); }
   } catch {}
@@ -967,7 +974,7 @@ async function resolveList(u, host) {
   }
   // bandcamp album: every streamable track
   if (host.endsWith('.bandcamp.com') && u.pathname.startsWith('/album/')) {
-    const html = await getText(u.href, {}, 4_000_000);
+    const html = await bcPage(u.href);
     const d = bcData(html, u.href);
     if (!d) throw new Error(bcWhy(html));
     return { name: d.name || 'album', tracks: d.tracks.filter(t => t.stream).map(t => bcTrack(d, t, host)) };
@@ -1067,7 +1074,7 @@ async function resolveTrack(raw) {
       embed: `https://bandcamp.com/EmbeddedPlayer/${emb[1]}=${emb[2]}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/` };
   }
   if (host.endsWith('.bandcamp.com') && /^\/(track|album)\//.test(u.pathname)) {
-    const html = await getText(u.href, {}, 4_000_000);
+    const html = await bcPage(u.href);
     const d = bcData(html, u.href);
     const playable = d?.tracks.find(x => x.stream);
     if (playable) return { ...bcTrack(d, playable, host), uid: t.uid };
