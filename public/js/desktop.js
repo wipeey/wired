@@ -3,7 +3,7 @@
 // painted in the colours of the current theme. A page without a top bar of its own gets a slim one. Browsers: does nothing.
 (() => {
   const D = window.wiredDesktop;
-  if (!D) return;
+  if (!D || window.top !== window) return; // (a page shown inside another, like the admin overlay, has no bar of its own)
   const root = document.documentElement;
   const H = 40;
   root.classList.add('desktop', `desktop-${D.platform}`);

@@ -2,7 +2,7 @@
 (async () => {
   const $ = id => document.getElementById(id);
   const me = await fetch('/api/me').then(r => r.json()).catch(() => null);
-  if (!me) return (location.href = '/login');
+  if (!me) return ((window.top || window).location.href = '/login');
 
   function say(text, ok = false) {
     $('msg').textContent = text;

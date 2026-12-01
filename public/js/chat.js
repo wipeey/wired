@@ -172,6 +172,22 @@
   if (me.role === 'admin') {
     $('me').classList.add('pink');
     $('adminLink').hidden = false;
+    // the dashboard opens on top of the chat, in place: closing it brings the chat back exactly as it was
+    let overlay = null;
+    const closeAdmin = () => { overlay?.remove(); overlay = null; $('adminLink').classList.remove('on'); };
+    $('adminLink').addEventListener('click', e => {
+      e.preventDefault();
+      if (overlay) return closeAdmin();
+      overlay = document.createElement('div');
+      overlay.id = 'adminOverlay';
+      overlay.style.top = `${document.querySelector('.topbar')?.offsetHeight || 0}px`;
+      const frame = Object.assign(document.createElement('iframe'), { src: '/admin', title: 'administration' });
+      overlay.append(frame);
+      document.body.append(overlay);
+      $('adminLink').classList.add('on');
+    });
+    addEventListener('message', e => { if (e.origin === location.origin && e.data === 'wired:close-admin') closeAdmin(); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && overlay && !document.querySelector('.wwin')) closeAdmin(); });
   }
 
   // ── rendering ──

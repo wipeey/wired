@@ -152,12 +152,13 @@ async function onRelease(name) {
   return ok;
 }
 app.get('/api/downloads', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   res.json({ files: await Promise.all(DL_FILES.map(async f => {
+    // the GitHub release is the source of truth (the repo is public); a local copy in ./downloads is only a fallback
+    if (await onRelease(f.name)) return { ...f, size: 0, available: true, url: `${DL_RELEASE}/${f.name}` };
     let size = 0;
     try { size = fs.statSync(path.join(DL_DIR, f.name)).size; } catch {}
-    if (size) return { ...f, size, available: true, url: `/downloads/files/${f.name}` };
-    const ok = await onRelease(f.name);
-    return { ...f, size: 0, available: ok, url: ok ? `${DL_RELEASE}/${f.name}` : null };
+    return size ? { ...f, size, available: true, url: `/downloads/files/${f.name}` } : { ...f, size: 0, available: false, url: null };
   })) });
 });
 // installers, and what the desktop app's updater reads next to them (latest*.yml, blockmaps, the mac zips)

@@ -129,5 +129,12 @@
   <script src="/static/js/ambience.js"></script>
   <script src="/static/js/cursed.js"></script>
   <script src="/static/js/admin.js"></script>
+  <script>
+    // opened inside the chat (an overlay): "chat" closes the overlay instead of loading the chat inside itself
+    if (window.top !== window) {
+      document.querySelector('.head nav a[href="/chat"]')?.addEventListener('click', e => { e.preventDefault(); parent.postMessage('wired:close-admin', location.origin); });
+      document.querySelector('.head nav form')?.setAttribute('target', '_top');
+    }
+  </script>
 </body>
 </html>
