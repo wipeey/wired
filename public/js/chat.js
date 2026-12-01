@@ -174,7 +174,7 @@
     $('adminLink').hidden = false;
     // the dashboard opens on top of the chat, in place: closing it brings the chat back exactly as it was
     let overlay = null;
-    const closeAdmin = () => { overlay?.remove(); overlay = null; $('adminLink').classList.remove('on'); };
+    const closeAdmin = () => { overlay?.remove(); overlay = null; $('adminLink').classList.remove('on'); $('adminLink').textContent = 'admin'; };
     $('adminLink').addEventListener('click', e => {
       e.preventDefault();
       if (overlay) return closeAdmin();
@@ -185,6 +185,7 @@
       overlay.append(frame);
       document.body.append(overlay);
       $('adminLink').classList.add('on');
+      $('adminLink').textContent = 'chat'; // the way back, in the same place
     });
     addEventListener('message', e => { if (e.origin === location.origin && e.data === 'wired:close-admin') closeAdmin(); });
     addEventListener('keydown', e => { if (e.key === 'Escape' && overlay && !document.querySelector('.wwin')) closeAdmin(); });
