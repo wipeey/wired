@@ -25,7 +25,7 @@
 
     mount(stage, ctx) {
       const { el, btn } = ctx;
-      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, base: 0, compat: false, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
+      const c = (stage.__cin = { g: null, ctx, S: { sub: null, delay: 0, vol: +(localStorage.getItem('wired.cin.vol') ?? 100), loaded: null, base: 0, compat: false, low: false, slowSince: 0, seq: -1, blocked: false, drag: false, subKey: '' }, timers: [] });
       const S = c.S;
 
       const root = c.root = el('div', 'cin');
@@ -140,7 +140,7 @@
       function dur() { const d = S.compat ? c.g?.film?.duration : v.duration; return Number.isFinite(d) && d > 0 ? d : 0; }
       function loadSrc(base) {
         S.base = S.compat ? Math.max(0, base) : 0;
-        v.src = S.compat ? `/cinema/compat?f=${c.g.film.id}&t=${S.base.toFixed(1)}` : `/cinema/stream?f=${c.g.film.id}`;
+        v.src = S.compat ? `/cinema/compat?f=${c.g.film.id}&t=${S.base.toFixed(1)}${S.low ? '&q=low' : ''}` : `/cinema/stream?f=${c.g.film.id}`;
         v.load();
         if (S.compat) { c.buffering = true; paintMsg(); }
       }
@@ -169,6 +169,13 @@
       function applyState(force) {
         const g = c.g;
         if (!g?.film || !playable(g.film)) return;
+        // the film was converted once and for all: leave the live conversion, play the file itself
+        if (S.compat && g.film.prepared && S.loaded === g.film.id && S.switched !== g.film.id) {
+          S.switched = g.film.id; S.compat = false; S.low = false;
+          loadSrc(0);
+          ctx.flash?.('the film is ready: smooth playback');
+          return;
+        }
         // the server knows what is inside the film: one that no browser plays as it is starts in converted mode
         if (g.film.convert && g.film.compat && !S.compat && S.loaded !== g.film.id) S.compat = true;
         if (S.loaded !== g.film.id) { S.loaded = g.film.id; S.sub = null; c.vErr = ''; loadSrc(S.compat ? expected() : 0); }
@@ -208,7 +215,7 @@
         else if (f.convertError) m = `conversion failed: ${f.convertError}`;
         else if (c.vErr) m = c.vErr;
         else if (f.progress < 0.002 && !f.speed) m = 'starting the download… (a few peers are needed)';
-        else if (c.buffering) m = 'buffering…';
+        else if (c.buffering) m = S.compat && f.convertSpeed && f.convertSpeed < 0.95 ? `buffering… the server converts at ${f.convertSpeed}× real time${S.low ? ' even in low quality: too heavy for it' : ''}` : 'buffering…';
         c.msg.textContent = m;
         c.msg.hidden = !m;
       }
@@ -283,6 +290,7 @@
       }
       function reDelay() { v.querySelectorAll('track').forEach(shift); paintMenu(); }
       c.paintMenu = paintMenu;
+      c.reload = () => { if (c.g?.film) loadSrc(Math.max(0, pos() || expected())); };
     },
 
     update(stage, g, ctx) {
@@ -294,7 +302,12 @@
       const host = ctx.full.isHost;
       c.title.textContent = f?.name ? f.name : 'cinema';
       // what the film is made of, and whether the server is converting it live (the usual reason for buffering)
-      c.info.textContent = f && playable(f) ? [f.codecs, c.S.compat ? 'converted live' : ''].filter(Boolean).join(' · ') : '';
+      c.info.textContent = f && playable(f) ? [f.codecs, c.S.compat ? `converted live${c.S.low ? ' (low quality)' : ''}${f.convertSpeed ? ` · ${f.convertSpeed}×` : ''}` : ''].filter(Boolean).join(' · ') : '';
+      // the server converts slower than the film plays (under 1×): a lower quality is much cheaper, so ask for it once
+      if (c.S.compat && f?.convertSpeed && f.convertSpeed < 0.95 && c.buffering) {
+        c.S.slowSince ||= Date.now();
+        if (!c.S.low && Date.now() - c.S.slowSince > 6000) { c.S.low = true; ctx.flash?.('the server converts too slowly: switching to a lower quality'); c.reload?.(); }
+      } else if (!c.buffering) c.S.slowSince = 0;
       c.changeBtn.hidden = !host || !f;
       c.ctlBtn.hidden = !host;
       c.ctlBtn.textContent = g.control === 'all' ? 'controls: everyone' : 'controls: host only';
@@ -316,6 +329,10 @@
         const pc = Math.round(f.progress * 1000) / 10;
         c.dlFill.style.width = `${f.progress * 100}%`;
         c.dlText.textContent = `downloading ${pc}% of ${size(f.size)} · ${speed(f.speed)} · ${f.peers} peer${f.peers === 1 ? '' : 's'}${f.eta ? ` · ${eta(f.eta)} left` : ''}`;
+      } else if (f?.prepare) {
+        c.dl.hidden = false;
+        c.dlFill.style.width = `${f.prepare.pct}%`;
+        c.dlText.textContent = `preparing the film for smooth playback… ${f.prepare.pct}%${f.prepare.eta ? ` · about ${eta(f.prepare.eta)} left` : ''} (you can already watch, it may stutter)`;
       } else if (f?.state === 'metadata') { c.dl.hidden = false; c.dlFill.style.width = '4%'; c.dlText.textContent = 'fetching the torrent…'; }
       c.root.classList.toggle('nofilm', !playable(f));
       if (f?.warn && !c.warned?.has(f.id)) { (c.warned ||= new Set()).add(f.id); ctx.flash?.(f.warn); }

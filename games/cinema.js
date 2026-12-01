@@ -9,6 +9,7 @@
 // Unlike the other engines this one has a real-world side (the torrent client, a folder on disk, an http stream), kept in
 // this module: the manager gives it init({ emit }) and the server wires the routes to the `http` object below.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
@@ -31,6 +32,9 @@ const WARN = {
 
 // ffmpeg, when the server has it, converts what a browser cannot play (HEVC, AC3 / DTS sound, 10-bit…) on the fly
 const HAS_FFMPEG = ['ffmpeg', 'ffprobe'].every(b => { try { return spawnSync(b, ['-version'], { stdio: 'ignore' }).status === 0; } catch { return false; } });
+// the picture of a converted film: 1080p at most with a few cores, 720p on a small server; ?q=low (the player asks for it
+// when the conversion cannot keep up with real time) is 480p
+const MAX_H = os.cpus().length >= 8 ? 1080 : 720;
 const MAX_COMPAT = 3;            // simultaneous conversions: it is the server's CPU doing the work
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']); // picture-based subtitles (pgs, dvd) cannot be turned into text
 const LANGS = { eng: 'English', fre: 'French', fra: 'French', spa: 'Spanish', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', jpn: 'Japanese', rus: 'Russian', ara: 'Arabic', chi: 'Chinese', zho: 'Chinese', kor: 'Korean', dut: 'Dutch', nld: 'Dutch', pol: 'Polish', tur: 'Turkish', swe: 'Swedish', und: 'Subtitles' };
@@ -60,6 +64,7 @@ function loadLibrary() {
   for (const d of fs.readdirSync(DIR)) {
     const dir = path.join(DIR, d);
     try {
+      try { fs.rmSync(path.join(dir, 'prepared.tmp.mp4'), { force: true }); } catch {}
       const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
       const filePath = path.join(dir, m.rel);
       if (path.relative(dir, filePath).startsWith('..') || fs.statSync(filePath).size !== m.size) throw new Error('incomplete');
@@ -97,7 +102,7 @@ function drop() {
   const old = cur;
   cur = null;
   for (const p of procs) { try { p.kill('SIGKILL'); } catch {} }
-  if (old.local) { try { old.torrent?.destroy(); } catch {} return; }
+  if (old.local) { try { old.torrent?.destroy(); } catch {} try { fs.rmSync(path.join(old.dir, 'prepared.tmp.mp4'), { force: true }); } catch {} return; }
   try { old.torrent?.destroy({ destroyStore: true }); } catch {}
   rmDir(old.dir);
 }
@@ -195,7 +200,7 @@ function pickFromLibrary(id) {
   cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: f.probe, dir: f.dir, torrent: null, file: null, subFiles: new Map(), subs: f.subs, open: 0, local: true, filePath: f.filePath, name: f.name, size: f.size, ext: f.ext, state: 'ready', error: '', by: '', stats: { progress: 1, speed: 0, peers: 0, eta: 0 }, embeddedDone: true };
   resetPlayback();
   game.g.subRev++;
-  if (!f.probe) { cur.embeddedDone = false; probe(cur, 0); }
+  if (!f.probe) { cur.embeddedDone = false; probe(cur, 0); } else maybePrepare(cur);
   bump();
 }
 
@@ -234,8 +239,74 @@ function probe(c, attempt) {
   });
 }
 const needsConversion = pr => !!pr && (!BROWSER_VIDEO.has(pr.vcodec) || (pr.vcodec === 'h264' && pr.pix && pr.pix !== 'yuv420p') || BAD_AUDIO.has(pr.acodec));
-function maybeExtract(c) {
-  if (c.local && c.probe && !c.embeddedDone) { c.embeddedDone = true; if (c.probe.subs.length) extractEmbedded(c); }
+async function maybeExtract(c) {
+  if (c.local && c.probe && !c.embeddedDone) {
+    c.embeddedDone = true;
+    if (c.probe.subs.length) await extractEmbedded(c);
+  }
+  maybePrepare(c);
+}
+
+// ── a film no browser can play as it is (HEVC, E-AC-3 / DTS sound…) is converted ONCE, when it is complete, into a plain
+// H.264 / AAC mp4 that replaces the original. After that every viewer plays it straight from the disk: no live conversion
+// to keep up with, instant seeking, and it works wherever a browser plays mp4 (Linux included). Until then, the live
+// conversion (see compat below) is the stop-gap.
+async function maybePrepare(c) {
+  if (!HAS_FFMPEG || cur !== c || !c.local || !c.probe || c.preparing || c.prepared || !needsConversion(c.probe)) return;
+  if (!c.probe.duration) return; // unknown length: no progress to show, leave the live conversion
+  try { const st = fs.statfsSync(DIR); if (st.bavail * st.bsize < c.size + MIN_FREE) return; } catch {}
+  c.preparing = true;
+  c.prepare = { pct: 0, speed: 0, eta: 0 };
+  bump();
+  const pr = c.probe;
+  const out = path.join(c.dir, 'prepared.tmp.mp4');
+  const copyVideo = pr.vcodec === 'h264' && pr.pix === 'yuv420p';
+  const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-vf', `scale=-2:'min(${MAX_H},ih)'`];
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-i', c.filePath,
+    '-map', `0:${pr.vindex ?? 0}`, ...(pr.aindex < 0 ? [] : ['-map', `0:${pr.aindex ?? 'a:0'}`]), '-sn', '-dn', ...video,
+    '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', out];
+  const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  procs.add(ff);
+  try { os.setPriority(ff.pid, 10); } catch {} // a conversion that takes a while must not starve the server
+  let errText = '', last = 0;
+  ff.stderr.on('data', d => { errText = (errText + d).slice(-400); });
+  ff.stdout.on('data', d => {
+    const t = /out_time_us=(\d+)/.exec(String(d)), sp = /speed=\s*([\d.]+)x/.exec(String(d));
+    if (t) {
+      const done = +t[1] / 1e6;
+      c.prepare.pct = Math.min(99, Math.round((done / pr.duration) * 100));
+      if (sp) { c.prepare.speed = +sp[1]; c.prepare.eta = c.prepare.speed ? Math.round((pr.duration - done) / c.prepare.speed) : 0; }
+      if (Date.now() - last > 2000) { last = Date.now(); bump(); }
+    }
+  });
+  const code = await new Promise(r => { ff.on('close', r); ff.on('error', () => r(-1)); });
+  procs.delete(ff);
+  c.preparing = false;
+  if (cur !== c) { try { fs.rmSync(out, { force: true }); } catch {} return; } // the host moved on
+  if (code !== 0) {
+    console.warn('[cinema] preparing the film failed:', errText.trim().split('\n').pop());
+    try { fs.rmSync(out, { force: true }); } catch {}
+    c.prepare = null;
+    c.convertError = `could not prepare the film: ${errText.trim().split('\n').pop() || 'ffmpeg failed'}`.slice(0, 200);
+    return bump();
+  }
+  // the converted file takes the film's place
+  try { c.torrent?.destroy(); } catch {} // (nothing reads the original any more)
+  c.torrent = null;
+  const final = path.join(c.dir, 'film.mp4');
+  const old = c.filePath;
+  fs.renameSync(out, final);
+  if (old !== final) { try { fs.rmSync(old, { force: true }); } catch {} }
+  c.filePath = final;
+  c.size = fs.statSync(final).size;
+  c.ext = 'mp4';
+  c.probe = { ...pr, vcodec: 'h264', pix: 'yuv420p', acodec: 'aac', vindex: 0, aindex: pr.aindex < 0 ? -1 : 1 };
+  c.prepared = true;
+  c.prepare = null;
+  c.convertError = '';
+  const entry = lib.get(c.id);
+  if (entry) { Object.assign(entry, { filePath: final, size: c.size, ext: 'mp4', probe: c.probe }); saveMeta(entry); }
+  bump();
 }
 
 // run ffmpeg once: bytes in (optional), bytes out
@@ -373,7 +444,8 @@ const E = {
       compat: HAS_FFMPEG,                                   // the server can convert for browsers
       duration: cur.probe?.duration || 0,
       codecs: cur.probe ? `${cur.probe.vcodec || '?'} / ${cur.probe.acodec || 'no sound'}` : '',
-      convertError: cur.convertError || '',
+      convertError: cur.convertError || '', convertSpeed: cur.convertSpeed || 0,
+      prepare: cur.prepare || null, prepared: !!cur.prepared,
       convert: needsConversion(cur.probe),                  // this film will not play as it is: start in converted mode
       subsInside: cur.probe?.subs?.length || 0, subsPending: cur.probe && !cur.embeddedDone ? cur.probe.subs.length : 0, bitmapSubs: cur.probe?.bitmapSubs || 0,
     } : null;
@@ -398,9 +470,11 @@ const E = {
       const t = Math.max(0, Math.min(1e5, +req.query.t || 0));
       const pr = c.probe;
       const copyVideo = pr?.vcodec === 'h264' && pr.pix === 'yuv420p' && t < 1; // the picture is fine: only the sound needs converting
-      const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '23', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', "scale='min(1920,iw)':-2"];
+      const low = req.query.q === 'low';
+      const maxH = low ? 480 : MAX_H;
+      const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', low ? '30' : '24', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', `scale=-2:'min(${maxH},ih)'`];
       const input = c.local ? c.filePath : `${base}/cinema/stream?f=${c.id}&k=${c.key}`;
-      const args = ['-hide_banner', '-loglevel', 'error', ...(t ? ['-ss', String(t)] : []), '-i', input,
+      const args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', ...(t ? ['-ss', String(t)] : []), '-i', input,
         '-map', `0:${pr?.vindex ?? 0}`, ...(pr && pr.aindex < 0 ? [] : ['-map', pr ? `0:${pr.aindex}` : '0:a:0?']), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
         '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'];
       const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -426,7 +500,20 @@ const E = {
         res.write(chunk);
         ff.stdout.pipe(res);
       });
-      ff.stderr.on('data', d => { errText = (errText + d).slice(-600); console.warn('[cinema] ffmpeg:', String(d).trim().slice(0, 200)); });
+      // -progress lines (key=value) tell how fast it converts: speed=1.2x means 1.2 seconds of film per second
+      let lastBump = 0;
+      ff.stderr.on('data', d => {
+        for (const line of String(d).split('\n')) {
+          const m = /^speed=\s*([\d.]+)x/.exec(line);
+          if (m) {
+            c.convertSpeed = +m[1];
+            if (Date.now() - lastBump > 2000) { lastBump = Date.now(); bump(); }
+          } else if (line.trim() && !/^(frame|fps|stream_|bitrate|total_size|out_time|dup_frames|drop_frames|speed|progress)=?/.test(line)) {
+            errText = (errText + line + '\n').slice(-600);
+            console.warn('[cinema] ffmpeg:', line.trim().slice(0, 200));
+          }
+        }
+      });
       ff.on('close', finish);
       ff.on('error', e => { errText = e.message; finish(); });
       res.on('close', () => { gone = true; finish(); });
