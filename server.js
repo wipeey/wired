@@ -128,6 +128,31 @@ function requireAdmin(req, res, next) {
   res.redirect('/denied');
 }
 
+
+// ── desktop app: installers live in ./downloads (or on the GitHub release the build workflow publishes) ──
+const DL_DIR = process.env.WIRED_DOWNLOADS || path.join(__dirname, 'downloads');
+const DL_RELEASE = (process.env.DESKTOP_RELEASE_URL || 'https://github.com/wipeey/wired/releases/latest/download').replace(/\/$/, '');
+const DL_FILES = [ // the names electron-builder produces (see electron/package.json)
+  { name: 'Wired-win-x64.exe', os: 'win', label: 'Windows installer (64-bit)', ext: '.exe', main: true },
+  { name: 'Wired-mac-arm64.dmg', os: 'mac', label: 'macOS — Apple silicon', ext: '.dmg', main: true },
+  { name: 'Wired-mac-x64.dmg', os: 'mac', label: 'macOS — Intel', ext: '.dmg' },
+  { name: 'Wired-linux-x86_64.AppImage', os: 'linux', label: 'Linux AppImage', ext: '.AppImage', main: true },
+  { name: 'Wired-linux-amd64.deb', os: 'linux', label: 'Linux .deb (Debian, Ubuntu)', ext: '.deb' },
+];
+const inDesktopApp = req => /WiredDesktop\//.test(req.get('user-agent') || ''); // the app has nothing to download
+app.get('/downloads', (req, res) => (inDesktopApp(req) ? res.redirect('/') : page('downloads.html')(req, res)));
+app.get('/api/downloads', (req, res) => {
+  res.json({ files: DL_FILES.map(f => {
+    let size = 0;
+    try { size = fs.statSync(path.join(DL_DIR, f.name)).size; } catch {}
+    return { ...f, size, url: size ? `/downloads/files/${f.name}` : `${DL_RELEASE}/${f.name}` };
+  }) });
+});
+app.get('/downloads/files/:name', (req, res) => {
+  const f = DL_FILES.find(x => x.name === req.params.name);
+  if (!f) return res.status(404).end();
+  res.download(path.join(DL_DIR, f.name), f.name, err => { if (err && !res.headersSent) res.status(404).end(); });
+});
 app.get('/', (req, res) => res.redirect(req.session.user ? '/chat' : '/login'));
 app.get('/login', (req, res) => (req.session.user ? res.redirect('/chat') : page('login.html')(req, res)));
 app.get('/denied', page('denied.html'));
@@ -766,6 +791,7 @@ function endCall(c, reason) {
 }
 // a room with nobody to talk to closes
 function settle(c, reason) {
+  if (c.channel) { tellRoom(c, 'call:state', roomState(c)); return channelChanged(c); } // a voice channel outlives its callers
   if (c.members.size + c.invited.size < 2 || c.members.size === 0) endCall(c, reason);
   else tellRoom(c, 'call:state', roomState(c));
 }
@@ -791,6 +817,32 @@ function leaveCall(socket, reason = 'left') {
     settle(c, 'call ended');
   }
 }
+
+// ── voice channels: named, persistent rooms anyone can open (optionally with a password) and drop into ──
+// A channel is a call room that does not close when it empties; its owner (or an admin) closes it.
+const channels = new Map(); // id → { id, name, owner, pw: {salt, hash} | null, callId, emptySince }
+const CHANNEL_MAX = 40, CHANNELS_PER_USER = 3, CHANNEL_EMPTY_MS = 2 * 3_600_000;
+const vcTries = new Map(); // `${name}:${id}` → [times of wrong passwords]
+const lastChannel = new Map();
+const channelInfo = ch => {
+  const c = calls.get(ch.callId);
+  return { id: ch.id, name: ch.name, owner: ch.owner, locked: !!ch.pw, members: c ? [...new Set([...c.members.values()].map(m => m.name))] : [] };
+};
+function channelChanged(c) {
+  const ch = channels.get(c.channel);
+  if (!ch) return;
+  ch.emptySince = c.members.size ? 0 : (ch.emptySince || Date.now());
+  io.emit('vc:info', channelInfo(ch));
+}
+function closeChannel(ch, reason) {
+  channels.delete(ch.id);
+  const c = calls.get(ch.callId);
+  if (c) { c.channel = null; endCall(c, reason); }
+  io.emit('vc:info', { id: ch.id, closed: true });
+}
+setInterval(() => {
+  for (const ch of [...channels.values()]) if (ch.emptySince && Date.now() - ch.emptySince > CHANNEL_EMPTY_MS) closeChannel(ch, 'channel closed: nobody was there');
+}, 60_000).unref();
 
 // ── jams: shared listening rooms (youtube, soundcloud, bandcamp, spotify) ──
 const JAM_QUEUE_MAX = 200;
@@ -831,12 +883,19 @@ function findAll(o, key, out = []) {
   for (const k in o) if (k !== key) findAll(o[k], key, out);
   return out;
 }
+// what a bandcamp page that is not a release page looks like, for the error (a block page, a login wall…)
+function bcWhy(html) {
+  const title = unent((html.match(/<title>([^<]*)<\/title>/i) || [])[1] || '').trim().slice(0, 60);
+  console.warn(`! bandcamp page unreadable: ${html.length} bytes, title "${title}"`);
+  return `bandcamp did not give that page away (it answered: “${title || 'an empty page'}”)`;
+}
 const BC_EMBED = id => `https://bandcamp.com/EmbeddedPlayer/track=${id}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/`;
 // a bandcamp page's own data: every track with its title and the stream its page plays from
 function bcData(html, pageUrl) {
-  const raw = (html.match(/data-tralbum="([^"]*)"/) || [])[1];
+  const raw = (html.match(/data-tralbum=(?:"([^"]*)"|'([^']*)')/) || []).slice(1).find(Boolean);
   if (!raw) return null;
-  const al = JSON.parse(unent(raw));
+  let al;
+  try { al = JSON.parse(unent(raw)); } catch { return null; }
   const origin = new URL(pageUrl).origin;
   const tracks = (al.trackinfo || []).filter(t => t.track_id).map(t => ({
     trackId: t.track_id,
@@ -890,8 +949,9 @@ async function resolveList(u, host) {
   }
   // bandcamp album: every streamable track
   if (host.endsWith('.bandcamp.com') && u.pathname.startsWith('/album/')) {
-    const d = bcData(await getText(u.href), u.href);
-    if (!d) throw new Error('bandcamp did not give that album away');
+    const html = await getText(u.href, {}, 4_000_000);
+    const d = bcData(html, u.href);
+    if (!d) throw new Error(bcWhy(html));
     return { name: d.name || 'album', tracks: d.tracks.filter(t => t.stream).map(t => bcTrack(d, t, host)) };
   }
   // soundcloud set
@@ -930,6 +990,7 @@ async function resolveTracks(raw) {
   try { u = new URL(String(raw).trim()); } catch { throw new Error('that is not a link'); }
   if (!/^https?:$/.test(u.protocol)) throw new Error('that is not a link');
   const host = u.hostname.toLowerCase().replace(/^(www|m)\./, '');
+  if (/(^|\.)spotify\.(com|link)$/.test(host) || host === 'spotify.app.link') throw new Error('spotify is blocked here: use youtube, soundcloud or bandcamp');
   const many = await resolveList(u, host);
   if (many) {
     if (!many.tracks.length) throw new Error('that list is empty (or nothing in it can be played)');
@@ -982,14 +1043,14 @@ async function resolveTrack(raw) {
     return { ...t, provider: 'spotify', uri: `spotify:${m[1]}:${m[2]}`, title: o.title, artist };
   }
   if (host.endsWith('.bandcamp.com') && /^\/(track|album)\//.test(u.pathname)) {
-    const html = await getText(u.href);
+    const html = await getText(u.href, {}, 4_000_000);
     const d = bcData(html, u.href);
     const playable = d?.tracks.find(x => x.stream);
     if (playable) return { ...bcTrack(d, playable, host), uid: t.uid };
     const og = unent((html.match(/<meta property="og:title" content="([^"]*)"/) || [])[1] || '');
     const propsRaw = (html.match(/<meta name="bc-page-properties" content="([^"]*)"/) || [])[1];
     const props = propsRaw ? JSON.parse(unent(propsRaw)) : null;
-    if (!props?.item_id) throw new Error('bandcamp did not give that page away');
+    if (!props?.item_id) throw new Error(bcWhy(html));
     const kind = props.item_type === 'a' ? 'album' : 'track';
     const [title, artist] = og.includes(', by ') ? og.split(', by ') : [og, host.split('.')[0]];
     return {
@@ -997,7 +1058,7 @@ async function resolveTrack(raw) {
       embed: `https://bandcamp.com/EmbeddedPlayer/${kind}=${props.item_id}/size=small/bgcol=0b1020/linkcol=49d2ff/transparent=true/`,
     };
   }
-  throw new Error('only youtube, soundcloud, bandcamp and spotify links');
+  throw new Error('only youtube, soundcloud and bandcamp links');
 }
 
 const jamNames = j => [...new Set(j.sockets.values())];
@@ -1288,6 +1349,56 @@ io.on('connection', socket => {
     const c = calls.get(callId);
     if (!c || !c.members.has(socket.id) || !c.members.has(to)) return;
     c.members.get(to).socket.emit('call:signal', { callId, from: socket.id, name, data });
+  });
+
+  // ── voice channels ──
+  socket.emit('vc:list', [...channels.values()].map(channelInfo));
+  socket.on('vc:create', ({ name: chName, password } = {}) => {
+    if (isBanned(name)) return;
+    const title = clean(chName, 32);
+    if (!title) return socket.emit('vc:error', 'give the channel a name');
+    if (Date.now() - (lastChannel.get(name) || 0) < 3000) return socket.emit('vc:error', 'slow down');
+    if (channels.size >= CHANNEL_MAX) return socket.emit('vc:error', 'too many channels: ask someone to close one');
+    if ([...channels.values()].filter(c => c.owner === name).length >= CHANNELS_PER_USER) return socket.emit('vc:error', `you already own ${CHANNELS_PER_USER} channels`);
+    if ([...channels.values()].some(c => c.name.toLowerCase() === title.toLowerCase())) return socket.emit('vc:error', 'a channel with that name exists');
+    lastChannel.set(name, Date.now());
+    const pw = typeof password === 'string' ? password.slice(0, 32) : '';
+    const salt = crypto.randomBytes(8);
+    const call = { id: crypto.randomUUID(), members: new Map(), invited: new Map() };
+    const ch = { id: crypto.randomUUID(), name: title, owner: name, pw: pw ? { salt, hash: crypto.scryptSync(pw, salt, 32) } : null, callId: call.id, emptySince: Date.now() };
+    call.channel = ch.id;
+    calls.set(call.id, call);
+    channels.set(ch.id, ch);
+    io.emit('vc:info', channelInfo(ch));
+    socket.emit('vc:created', ch.id);
+  });
+  // joining: the room is the call itself; the client has its microphone ready and waits for call:joined
+  socket.on('vc:join', ({ id, password } = {}) => {
+    const ch = channels.get(id), c = ch && calls.get(ch.callId);
+    const fail = msg => socket.emit('vc:error', msg, id);
+    if (!ch || !c || isBanned(name)) return fail('that channel is closed');
+    if (c.members.has(socket.id)) return;
+    const other = calls.get(inCall.get(name));
+    if (other && other !== c) return fail('hang up your current call first');
+    if (ch.pw && name !== ch.owner) {
+      const key = `${name}:${ch.id}`, recent = (vcTries.get(key) || []).filter(t => Date.now() - t < 60_000);
+      if (recent.length >= 5) return fail('too many wrong passwords: wait a minute');
+      const ok = typeof password === 'string' && crypto.timingSafeEqual(crypto.scryptSync(password, ch.pw.salt, 32), ch.pw.hash);
+      if (!ok) { vcTries.set(key, [...recent, Date.now()]); return fail('wrong password'); }
+    }
+    if (c.invited.has(name)) { clearTimeout(c.invited.get(name).timer); c.invited.delete(name); }
+    inCall.set(name, c.id);
+    const peers = [...c.members.values()].map(m => ({ sid: m.socket.id, name: m.name }));
+    c.members.set(socket.id, { socket, name });
+    socket.emit('call:joined', { callId: c.id, peers, sharing: [...(c.sharing || [])], cams: [...(c.cams || [])], channel: ch.name });
+    tellRoom(c, 'call:peer-joined', { sid: socket.id, name }, socket);
+    tellRoom(c, 'call:state', roomState(c));
+    channelChanged(c);
+  });
+  socket.on('vc:close', id => {
+    const ch = channels.get(id);
+    if (!ch || (ch.owner !== name && users[name]?.role !== 'admin')) return;
+    closeChannel(ch, `${ch.name} was closed`);
   });
 
   // ── jams ──

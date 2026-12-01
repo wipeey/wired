@@ -14,14 +14,16 @@
 
   G.register('poker', {
     width: 760,
-    rules: "texas hold'em: blinds 10/20, everyone starts with 1000. A round is one hand; a bust player is topped up. Press Next round for the next hand.",
+    rules: "texas hold'em. A round is one hand; chips carry over. Blinds, stack, turn clock and what happens on a bust are set by the host (options).",
     turnOf: g => (g.result ? null : g.turn),
     myTurn: (g, v, me) => !g.result && g.turn === me,
     sound: (g, v, me) => (g.event === 'win' ? (g.result?.pots.some(p => p.winners.includes(me)) ? 'win' : 'lose') : g.event),
     render(stage, g, ctx) {
       const root = ctx.el('div', 'pk');
       const table = ctx.el('div', 'pk-table');
-      table.append(ctx.el('div', 'pk-pot', `POT ${g.pot}${g.result ? '' : ` · ${g.street}`}`));
+      const potEl = ctx.el('div', 'pk-pot', `POT ${g.pot}${g.result ? '' : ` · ${g.street}`} · blinds ${g.blinds[0]}/${g.blinds[1]}`);
+      if (g.deadline && g.turn) potEl.append(' · ', ctx.el('span', '', `${g.turn}: `), ctx.timer(g.deadline));
+      table.append(potEl);
       const board = ctx.el('div', 'pk-board');
       for (let i = 0; i < 5; i++) board.append(cardEl(g.board[i], ctx, true));
       table.append(board);

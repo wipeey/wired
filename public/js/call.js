@@ -73,7 +73,12 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
   async function getMic() {
     if (!navigator.mediaDevices?.getUserMedia) throw Object.assign(new Error('calls need https'), { name: 'SecurityError' });
-    return navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+    const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { ...base, ...WDevices.exact(WDevices.pref('mic')) } }); }
+    catch (e) { // the chosen microphone is gone: the default one then
+      if (WDevices.pref('mic') && /Overconstrained|NotFound/.test(e?.name)) return navigator.mediaDevices.getUserMedia({ audio: base });
+      throw e;
+    }
   }
   // the mic goes through the voice changer; what leaves is its output (or the raw mic if that fails)
   async function useVoice(raw) {
@@ -94,14 +99,14 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   // ── audio graph: each voice through its own gain (mute / up to 200%), all into one scope ──
   let ctx = null;
   function audioCtx() {
-    ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); WDevices.route(ctx); }
     if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     return ctx;
   }
   addEventListener('pointerdown', () => ctx?.state === 'suspended' && ctx.resume().catch(() => {}));
   const volKey = name => `wired.peervol.${name}`;
   const peerVol = name => Math.min(200, Math.max(0, +(localStorage.getItem(volKey(name)) ?? localStorage.getItem('wired.peerVol') ?? 100)));
-  const applyGain = peer => peer.gain && (peer.gain.gain.value = peer.muted ? 0 : peerVol(peer.name) / 100);
+  const applyGain = peer => peer.gain && (peer.gain.gain.value = peer.muted || call?.deaf ? 0 : peerVol(peer.name) / 100);
 
   function attachRemote(peer, stream) {
     if (peer.gain || !call) return;
@@ -232,13 +237,34 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     socket.emit('call:invite', name);
   }
 
-  socket.on('call:joined', ({ callId, peers, sharing = [], cams = [] }) => {
+  // drop into a voice channel (a persistent room): the mic first, then the server lets us in
+  async function joinChannel(id, title, password) {
+    if (ringing || call) return false;
+    audioCtx();
+    call = { id: null, peers: new Map(), invited: [], queue: [], nodes: [], channel: id, title };
+    show({ title: `channel — ${title}`, text: title, sub: 'connecting…', actions: [{ label: 'Hang up', fn: () => hangup() }] });
+    try {
+      await loadIce();
+      const stream = await getMic();
+      if (!call) return void stream.getTracks().forEach(t => t.stop());
+      await useVoice(stream);
+    } catch (e) {
+      finish(micError(e));
+      return false;
+    }
+    socket.emit('vc:join', { id, password });
+    return true;
+  }
+  socket.on('vc:error', msg => { if (call && !call.id && call.channel) finish(msg); });
+
+  socket.on('call:joined', ({ callId, peers, sharing = [], cams = [], channel }) => {
     if (!call || (call.id && call.id !== callId)) return;
     call.id = callId;
     setupLive();
     for (const p of peers) Object.assign(createPeer(p.sid, p.name, true), { sharing: sharing.includes(p.sid), cam: cams.includes(p.sid) }); // the newcomer offers to everyone already there
     for (const n of call.queue.splice(0)) socket.emit('call:invite', n);
-    if (!peers.length) { WSfx.play('ringOut'); sub('ringing…'); phoneIcon(true); }
+    if (channel) sub(peers.length ? '' : 'you are the first one here');
+    else if (!peers.length) { WSfx.play('ringOut'); sub('ringing…'); phoneIcon(true); }
   });
 
   socket.on('call:incoming', ({ callId, from, others }) => {
@@ -364,7 +390,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     src.connect(call.localAn);
     call.nodes.push(src);
     const first = call.invited[0] || '…';
-    show({ title: `call — ${first}`, text: `calling ${first}…`, sub: 'waiting for the line', live: true,
+    show({ title: call.title ? `channel — ${call.title}` : `call — ${first}`, text: call.title || `calling ${first}…`, sub: call.title ? 'connecting…' : 'waiting for the line', live: true,
       actions: liveActions() });
     renderPeople();
     draw();
@@ -375,6 +401,8 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
 
   function liveActions() {
     return [
+      { label: call?.micOff || call?.deaf ? 'Unmute mic' : 'Mute mic', fn: toggleMic, cls: call?.micOff || call?.deaf ? 'off' : '' },
+      { label: call?.deaf ? 'Undeafen' : 'Deafen', fn: toggleDeaf, cls: call?.deaf ? 'off' : '' },
       { label: 'Add…', fn: togglePick },
       { label: 'Voice…', fn: () => WVoice.open() },
       { label: call?.cam ? 'Cam off' : 'Cam', fn: () => (call?.cam ? stopCam() : startCam()) },
@@ -384,9 +412,9 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
   function refreshActions() {
     if (!call?.id) return;
-    $('callActions').replaceChildren(...liveActions().map(({ label, fn, primary }) => {
+    $('callActions').replaceChildren(...liveActions().map(({ label, fn, primary, cls }) => {
       const b = document.createElement('button');
-      b.className = 'w95btn' + (primary ? ' primary' : '');
+      b.className = 'w95btn' + (primary ? ' primary' : '') + (cls ? ` ${cls}` : '');
       b.textContent = label;
       b.addEventListener('click', fn);
       return b;
@@ -418,7 +446,9 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     if (!call?.id || call.cam) return;
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
+      const v = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+      try { stream = await navigator.mediaDevices.getUserMedia({ video: { ...v, ...WDevices.exact(WDevices.pref('cam')) } }); }
+      catch (e) { if (WDevices.pref('cam') && /Overconstrained|NotFound/.test(e?.name)) stream = await navigator.mediaDevices.getUserMedia({ video: v }); else throw e; }
     } catch (e) {
       return flashSub(camError(e));
     }
@@ -620,7 +650,8 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     const x = Object.assign(document.createElement('button'), { className: 'w95-x', textContent: '×', title: p.mine ? 'stop sharing' : 'close (they keep sharing)' });
     ctl.append(full, x);
     bar.append(t, ctl);
-    const video = Object.assign(document.createElement('video'), { autoplay: true, playsInline: true, muted: !!p.mine });
+    const video = Object.assign(document.createElement('video'), { autoplay: true, playsInline: true, muted: !!p.mine || !!call?.deaf });
+    if (!p.mine) { video.dataset.rs = '1'; WDevices.route(video); }
     const refresh = () => {
       video.srcObject = new MediaStream([p.videoTrack, ...(!p.mine && p.screenAudio ? [p.screenAudio] : [])]);
       video.play().catch(() => {});
@@ -749,12 +780,60 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     if (!$('callPick').hidden) fillPick();
   }
 
+  // the microphone really goes quiet when muted — or when the headset is
+  const applyMic = () => call?.stream?.getAudioTracks().forEach(t => (t.enabled = !(call.micOff || call.deaf)));
   function toggleMic() {
     if (!call?.stream) return;
-    call.micOff = !call.micOff;
-    call.stream.getAudioTracks().forEach(t => (t.enabled = !call.micOff));
+    if (call.deaf) { call.deaf = false; call.micOff = false; applyDeaf(); } // unmuting while deafened brings the headset back too
+    else call.micOff = !call.micOff;
+    applyMic();
     renderPeople();
+    refreshActions();
   }
+  // headset: nobody is heard (voices, shared screens), and your mic is off with it. Undeafen puts back what you had.
+  function applyDeaf() {
+    if (!call) return;
+    call.peers.forEach(applyGain);
+    document.querySelectorAll('video[data-rs]').forEach(v => (v.muted = !!call.deaf));
+  }
+  function toggleDeaf() {
+    if (!call?.stream) return;
+    call.deaf = !call.deaf;
+    applyDeaf();
+    applyMic();
+    WSfx.play(call.deaf ? 'hangup' : 'received');
+    renderPeople();
+    refreshActions();
+  }
+
+  // ── devices changed in Settings, during a call ──
+  addEventListener('wired:devices', async e => {
+    const kind = e.detail?.kind;
+    if (kind === 'out') {
+      if (ctx) WDevices.route(ctx);
+      document.querySelectorAll('video[data-rs]').forEach(v => WDevices.route(v));
+    } else if (kind === 'mic' && call?.stream) {
+      try {
+        const raw = await getMic();
+        if (!call) return raw.getTracks().forEach(t => t.stop());
+        const old = { raw: call.raw, fx: call.fx };
+        await useVoice(raw);
+        const track = call.stream.getAudioTracks()[0];
+        track.enabled = !(call.micOff || call.deaf);
+        for (const p of call.peers.values()) await p.pc.getSenders().find(s => s.track?.kind === 'audio')?.replaceTrack(track).catch(() => {});
+        old.fx?.destroy?.();
+        old.raw?.getTracks().forEach(t => t.stop());
+        if (call.localAn) { // the level meter listens to the new microphone
+          const src = audioCtx().createMediaStreamSource(call.stream);
+          src.connect(call.localAn);
+          call.nodes.push(src);
+        }
+      } catch (err) { flashSub(micError(err)); }
+    } else if (kind === 'cam' && call?.cam) {
+      stopCam();
+      startCam();
+    }
+  });
 
   // "Add…": everyone here who isn't in the call yet
   function togglePick() {
@@ -882,5 +961,5 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   });
   addEventListener('beforeunload', () => (call || ringing) && hangup());
 
-  return { placeCall, refresh: () => call && renderPeople(), get busy() { return !!(call || ringing); } };
+  return { placeCall, joinChannel, hangup: () => hangup(), refresh: () => call && renderPeople(), get busy() { return !!(call || ringing); } };
 };

@@ -111,6 +111,63 @@ window.WSettings = (() => {
     body.append(form, el('p', 'whisper set-n', 'shown to everyone, under your name in the list. 40 characters; empty to clear.'));
   }
 
+  // ── tab 3: devices (microphone, speakers, camera) ──
+  function devices(body, win, redraw) {
+    const D = window.WDevices;
+    if (!navigator.mediaDevices) return body.append(el('p', 'whisper', 'devices need https.'));
+    const holder = el('div', 'set-dev');
+    body.append(holder);
+    let preview = null;
+    const stopPreview = () => { preview?.getTracks().forEach(t => t.stop()); preview = null; };
+    win.onClose = stopPreview;
+    (async () => {
+      let l = await D.list();
+      const named = [...l.mic, ...l.cam, ...l.out].some(d => d.label);
+      if (!named && (l.mic.length || l.cam.length)) {
+        const ask = Object.assign(el('button', 'w95btn', 'Allow access to list my devices'), { type: 'button' });
+        ask.addEventListener('click', async () => { ask.disabled = true; await D.unlock(); redraw(); });
+        holder.append(el('p', 'whisper', 'the browser hides device names until you allow the microphone / camera once.'), ask);
+        if (!l.mic.length && !l.cam.length) return;
+      }
+      const select = (kind, label, items, empty) => {
+        holder.append(el('p', 'set-h', label));
+        const sel = el('select', 'set-select');
+        sel.append(Object.assign(el('option', '', `system default`), { value: '' }));
+        items.filter(d => d.deviceId !== 'default' && d.deviceId !== 'communications').forEach((d, i) => sel.append(Object.assign(el('option', '', d.label || `${label} ${i + 1}`), { value: d.deviceId })));
+        sel.value = [...sel.options].some(o => o.value === D.pref(kind)) ? D.pref(kind) : '';
+        sel.addEventListener('change', () => { D.set(kind, sel.value); if (kind === 'cam' && preview) showPreview(); });
+        holder.append(sel);
+        if (!items.length) holder.append(el('p', 'whisper set-n', empty));
+        return sel;
+      };
+      select('mic', 'microphone', l.mic, 'no microphone found.');
+      holder.append(el('p', 'whisper set-n', 'changing it during a call switches the call over at once.'));
+      const out = select('out', 'speakers / headphones', l.out, 'no output device listed.');
+      if (!('setSinkId' in AudioContext.prototype)) { out.disabled = true; holder.append(el('p', 'whisper set-n', 'this browser cannot choose where sound goes: it uses the system default.')); }
+      const test = Object.assign(el('button', 'w95btn', 'Test sound'), { type: 'button' });
+      test.addEventListener('click', async () => {
+        const ac = new AudioContext();
+        await D.route(ac);
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.frequency.value = 660; g.gain.value = 0.15 * (window.WVol?.get?.() ?? 1);
+        o.connect(g).connect(ac.destination); o.start(); o.stop(ac.currentTime + 0.35);
+        o.onended = () => ac.close();
+      });
+      holder.append(test);
+      select('cam', 'camera', l.cam, 'no camera found.');
+      const video = Object.assign(el('video', 'set-preview'), { autoplay: true, muted: true, playsInline: true });
+      video.hidden = true;
+      const showPreview = async () => {
+        stopPreview();
+        try { preview = await navigator.mediaDevices.getUserMedia({ video: { ...D.exact(D.pref('cam')) } }); video.srcObject = preview; video.hidden = false; }
+        catch { video.hidden = true; }
+      };
+      const pv = Object.assign(el('button', 'w95btn', 'Preview camera'), { type: 'button' });
+      pv.addEventListener('click', () => { if (preview) { stopPreview(); video.hidden = true; } else showPreview(); });
+      holder.append(pv, video);
+    })();
+  }
+
   function open(tab = 'general') {
     const body = el('div', 'set');
     const tabs = el('div', 'set-tabs');
@@ -120,10 +177,12 @@ window.WSettings = (() => {
       tab = t;
       tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String(b.dataset.t === t)));
       pane.replaceChildren();
+      win.onClose?.(); win.onClose = null;
       if (t === 'profile') profile(pane, win, () => show('profile'));
+      else if (t === 'devices') devices(pane, win, () => show('devices'));
       else general(pane, win);
     };
-    for (const [t, label] of [['general', 'general'], ['profile', 'profile']]) {
+    for (const [t, label] of [['general', 'general'], ['devices', 'devices'], ['profile', 'profile']]) {
       const b = Object.assign(el('button', 'set-tab', label), { type: 'button', role: 'tab' });
       b.dataset.t = t;
       b.addEventListener('click', () => show(t));
@@ -131,7 +190,7 @@ window.WSettings = (() => {
     }
     body.append(tabs, pane);
     show(tab);
-    WWin.open({ id: 'settings', title: 'settings', body, width: 400, buttons: [
+    WWin.open({ id: 'settings', title: 'settings', body, width: 400, onClose: () => win.onClose?.(), buttons: [
       { label: 'Reset', fn: () => tab === 'general' && win.reset?.() },
       { label: 'OK', fn: w => w.close(), primary: true },
     ] });

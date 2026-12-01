@@ -140,3 +140,8 @@ vite.config.ts.timestamp-*
 
 # wired runtime data (accounts)
 data/
+
+# desktop app
+electron/node_modules/
+electron/dist/
+downloads/

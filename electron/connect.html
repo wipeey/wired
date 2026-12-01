@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Wired</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+  html, body { height: 100%; margin: 0; background: #05060d; color: #cfd8ff; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  body { display: grid; place-items: center; }
+  form { width: min(440px, 90vw); display: grid; gap: 12px; padding: 28px; border: 1px solid #2a3a5a; background: #0b1020; }
+  h1 { margin: 0; letter-spacing: 0.4em; font-weight: 400; color: #49d2ff; }
+  p { margin: 0; opacity: 0.7; font-size: 12px; }
+  input, button { font: inherit; padding: 9px 11px; color: inherit; background: #05060d; border: 1px solid #2a3a5a; }
+  button { cursor: pointer; border-color: #49d2ff; color: #49d2ff; }
+  button:hover { background: #0e1a30; }
+  #err { color: #ff7a90; min-height: 1.4em; }
+</style></head>
+<body>
+<form id="f">
+  <h1>WIRED</h1>
+  <p>where does your Wired live? paste its address (for example https://wired.example.com).</p>
+  <input id="url" placeholder="https://…" spellcheck="false" autofocus>
+  <button>connect</button>
+  <p id="err"></p>
+</form>
+<script>
+  const q = new URLSearchParams(location.search);
+  const url = document.getElementById('url'), err = document.getElementById('err');
+  if (q.get('error')) err.textContent = q.get('error');
+  wiredDesktop.currentServer().then(s => { if (s) url.value = s; });
+  document.getElementById('f').addEventListener('submit', async e => {
+    e.preventDefault();
+    err.textContent = '';
+    const r = await wiredDesktop.setServer(url.value);
+    if (r && r.error) err.textContent = r.error;
+  });
+</script>
+</body></html>

@@ -49,6 +49,8 @@ window.WGames = (() => {
   const icon = (type, px = 4) => sprite(ICONS[type] || ICONS.chess, ICON_PAL, px);
 
   let socket = null, me = null, host = {};
+  let defs = {};            // game type → option definitions (from the server)
+  let skew = 0;             // server clock − my clock, so countdowns agree
   const infos = new Map();  // table id → what the chat's blocks show of it
   const cards = new Map();  // table id → Set(block elements)
   let win = null, box = null;
@@ -115,30 +117,92 @@ window.WGames = (() => {
   }
 
   // ── making a table ──
-  function create(type, title, password) {
+  function create(type, title, password, opts) {
     opening = 'new';
-    socket.emit('game:create', { type, title, password });
+    socket.emit('game:create', { type, title, password, opts });
   }
+
+  // ── options: one small form for every game, built from the server's definitions ──
+  function optsForm(type, values = {}, readonly = false) {
+    const wrap = el('div', 'opts');
+    const list = defs[type] || [];
+    const cur = {};
+    for (const d of list) {
+      cur[d.key] = values[d.key] ?? d.def;
+      const row = el('label', 'opt');
+      row.append(el('span', 'opt-l', d.label));
+      let input;
+      if (d.type === 'bool') {
+        input = Object.assign(el('input'), { type: 'checkbox', checked: !!cur[d.key] });
+        input.addEventListener('change', () => { cur[d.key] = input.checked; });
+      } else if (d.type === 'pick') {
+        input = el('select');
+        for (const [v, l] of d.choices) input.append(Object.assign(el('option', '', l), { value: v, selected: String(v) === String(cur[d.key]) }));
+        input.addEventListener('change', () => { cur[d.key] = input.value; });
+      } else {
+        input = Object.assign(el('input'), { type: 'number', min: d.min, max: d.max, step: d.step || 1, value: cur[d.key] });
+        input.addEventListener('input', () => { if (input.value !== '') cur[d.key] = +input.value; });
+      }
+      input.disabled = readonly;
+      row.append(input);
+      if (d.unit && d.type === 'num') row.append(el('span', 'opt-u', d.unit));
+      if (d.hint) row.title = d.hint;
+      wrap.append(row);
+    }
+    return { el: wrap, get: () => ({ ...cur }), empty: !list.length };
+  }
+
+  // countdowns: elements carry their end time (server clock); one ticker repaints them all
+  const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+  function timer(endsAt, cls = '') {
+    const t = el('span', `mg-timer ${cls}`);
+    t.dataset.end = endsAt;
+    t.textContent = mmss(endsAt - (Date.now() + skew));
+    return t;
+  }
+  setInterval(() => {
+    for (const t of document.querySelectorAll('.mg-timer[data-end]')) {
+      const left = +t.dataset.end - (Date.now() + skew);
+      t.textContent = mmss(left);
+      t.classList.toggle('low', left < 10_000);
+    }
+  }, 250);
   function openCreate(pre) {
     let type = pre || 'chess';
     const body = el('div', 'newgame');
     const grid = el('div', 'ng-grid');
-    const paint = () => grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === type)));
+    const optBox = Object.assign(el('details', 'ng-opts'), { open: true });
+    let dlg = null;
+    // the window grows when the options change: keep it on screen
+    const fit = () => requestAnimationFrame(() => {
+      if (!dlg) return;
+      const r = dlg.el.getBoundingClientRect();
+      if (r.bottom > innerHeight - 8) { dlg.el.style.top = `${Math.max(8, innerHeight - r.height - 8)}px`; }
+    });
+    optBox.addEventListener('toggle', fit);
+    let form = null;
+    const paintOpts = () => {
+      form = optsForm(type);
+      optBox.replaceChildren(el('summary', '', 'Options'), form.el);
+      optBox.hidden = form.empty;
+      fit();
+    };
+    const paint = () => { grid.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === type))); paintOpts(); };
     for (const [t, name, blurb] of GAMES) {
       const b = Object.assign(el('button', 'ng-game'), { type: 'button' });
       b.dataset.t = t;
-      b.append(icon(t, 4), el('b', '', name), el('small', '', blurb));
+      b.append(icon(t, 3), el('b', '', name), el('small', '', blurb));
       b.addEventListener('click', () => { type = t; paint(); });
       grid.append(b);
     }
-    paint();
     const title = Object.assign(el('input'), { placeholder: `${me.username}'s table`, maxLength: 30 });
     const pw = Object.assign(el('input'), { type: 'password', placeholder: 'password (optional)', maxLength: 32, autocomplete: 'off' });
     const row = el('div', 'ng-fields');
     row.append(title, pw);
-    body.append(grid, row, el('p', 'whisper', 'the table stays open until you close it. a round cannot be joined once it has started — people can watch.'));
-    const go = w => { create(type, title.value, pw.value); w.close(); };
-    WWin.open({ id: 'newgame', title: 'new minigame', body, width: 440, buttons: [{ label: 'Open the table', primary: true, fn: go }, { label: 'Cancel', fn: w => w.close() }] });
+    body.append(grid, row, optBox, el('p', 'whisper', 'the table stays open until you close it. a round cannot be joined once it has started — people can watch.'));
+    paint();
+    const go = w => { create(type, title.value, pw.value, form.get()); w.close(); };
+    dlg = WWin.open({ id: 'newgame', title: 'new minigame', body, width: 480, buttons: [{ label: 'Open the table', primary: true, fn: go }, { label: 'Cancel', fn: w => w.close() }] });
   }
   // /minigame [game] [password]
   function command(arg) {
@@ -175,9 +239,10 @@ window.WGames = (() => {
     const ctx = {
       me: me.username, full: v, state,
       send: act => socket.emit('game:action', { id: v.id, a: act }),
-      redraw: () => draw(current), avatar: n => WAvatar.el(n, 'sm'), el, btn, sprite, flash: host.flash, sfx: n => WGameSfx.play(n),
+      timer, skew: () => skew, redraw: () => draw(current), avatar: n => WAvatar.el(n, 'sm'), el, btn, sprite, flash: host.flash, sfx: n => WGameSfx.play(n),
     };
-    if (v.g && r) r.render(stage, v.g, ctx);
+    const showOpts = state.showOpts && v.phase !== 'playing' && v.isHost;
+    if (v.g && r && !showOpts) r.render(stage, v.g, ctx);
     else stage.append(lobby(v, r));
 
     const side = el('aside', 'mg-side');
@@ -204,10 +269,11 @@ window.WGames = (() => {
     foot.append(msg);
     const acts = el('span', 'mg-acts');
     if (v.isHost && v.phase !== 'playing') {
-      const s = btn(v.round ? 'Next round' : 'Start', () => socket.emit('game:start', v.id), 'go');
+      const s = btn(v.round ? 'Next round' : 'Start', () => { state.showOpts = false; socket.emit('game:start', v.id); }, 'go');
       s.disabled = !v.canStart;
       s.title = v.canStart ? '' : `needs at least ${v.min} player${v.min > 1 ? 's' : ''}`;
       acts.append(s);
+      if (v.g && v.optDefs?.length) acts.append(btn(showOpts ? 'Back to table' : 'Options', () => { state.showOpts = !state.showOpts; draw(current); }));
     }
     if (v.role === 'spectator' && v.phase !== 'playing' && v.players.filter(p => !p.gone).length < v.max) acts.append(btn('Take a seat', () => socket.emit('game:join', { id: v.id, spectate: false })));
     acts.append(btn('Leave', () => { socket.emit('game:leave', v.id); }));
@@ -228,11 +294,24 @@ window.WGames = (() => {
     const n = v.players.filter(p => !p.gone).length;
     d.append(el('p', 'mg-wait', n < v.min ? `waiting for players (${n}/${v.min} needed)…` : v.isHost ? 'ready — press Start.' : `waiting for ${v.host} to start…`));
     if (r?.rules) d.append(el('p', 'whisper', r.rules));
+    if (v.optDefs?.length) {
+      const f = optsForm(v.type, v.opts, !v.isHost);
+      const box = el('div', 'mg-opts');
+      box.append(el('p', 'mg-h', v.isHost ? 'table options' : 'table options (the host sets them)'), f.el);
+      if (v.isHost) {
+        const row = el('div', 'mg-optbtns');
+        row.append(btn('Save options', () => socket.emit('game:config', { id: v.id, opts: f.get() })));
+        if (v.type === 'poker') row.append(btn('Save & reset chips', () => socket.emit('game:config', { id: v.id, opts: f.get(), reset: true })));
+        box.append(row);
+      }
+      d.append(box);
+    }
     return d;
   }
 
   // ── what arrives from the server ──
   function onView(v) {
+    if (v.now) skew = v.now - Date.now();
     const prev = current?.id === v.id ? current : null;
     current = v;
     infos.set(v.id, { id: v.id, phase: v.phase, round: v.round, players: v.players.filter(p => !p.gone).length, max: v.max, spectators: v.spectatorList.length });
@@ -265,6 +344,7 @@ window.WGames = (() => {
       if (i.closed) infos.delete(i.id); else infos.set(i.id, i);
       paintCards(i.id);
     });
+    socket.on('game:defs', d => { defs = d; });
     socket.on('game:view', onView);
     const gone = id => { if (current?.id === id) { current = null; delete ui[id]; closeWin(); } paintCards(id); };
     socket.on('game:left', ({ id } = {}) => gone(id));

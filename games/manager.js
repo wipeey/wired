@@ -2,6 +2,7 @@
 // A table lives until its host closes it (or, if the host is gone for good, a handover — see tick()).
 // initGames({ io, push, users, isBanned, clean, online }) → { onConnection(socket) }
 const crypto = require('crypto');
+const { sanitize, defaults } = require('./options');
 
 const ENGINES = Object.fromEntries(['chess', 'hangman', 'impostor', 'poker'].map(t => [t, require(`./${t}`)]));
 const MAX_SPECTATORS = 30;
@@ -34,6 +35,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       ...info(g), min: eng.min, role: seated(g).includes(name) ? 'player' : 'spectator', isHost: name === g.host,
       players: standings.map(s => ({ ...s, online: here(s.name), gone: g.gone.has(s.name) })),
       spectatorList: [...g.spectators],
+      opts: g.opts, optDefs: eng.options || [], now: Date.now(),
       canStart: g.phase !== 'playing' && seated(g).length >= eng.min,
       g: g.g ? eng.view(g, name) : null,
     };
@@ -130,8 +132,22 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
   }
   setInterval(tick, 10_000).unref();
 
+  // timers inside a round (clue time, turn clocks…): engines that have a tick(game, now) get it every second
+  setInterval(() => {
+    const now = Date.now();
+    for (const g of games.values()) {
+      const eng = engine(g);
+      if (g.phase !== 'playing' || !eng.tick) continue;
+      const before = g.g.seq, phase = g.phase;
+      eng.tick(g, now);
+      if (g.phase !== 'playing' && g.gone.size) purge(g);
+      if (g.g.seq !== before || g.phase !== phase) emitAll(g);
+    }
+  }, 1000).unref();
+
   function onConnection(socket) {
     const name = socket.data.name;
+    socket.emit('game:defs', Object.fromEntries(Object.entries(ENGINES).map(([t, e]) => [t, e.options || []])));
     socket.emit('game:list', [...games.values()].map(info));
     const mine = games.get(gameOf.get(name));
     if (mine) socket.emit('game:view', viewFor(mine, name)); // a refreshed page sits back down
@@ -141,7 +157,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       return g && gameOf.get(name) === g.id ? g : null;
     };
 
-    socket.on('game:create', ({ type, title, password } = {}) => {
+    socket.on('game:create', ({ type, title, password, opts } = {}) => {
       if (isBanned(name) || !ENGINES[type]) return;
       if (Date.now() - (lastCreate.get(name) || 0) < 5000) return socket.emit('game:error', 'slow down: one table every few seconds');
       lastCreate.set(name, Date.now());
@@ -151,6 +167,7 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
         id: crypto.randomUUID(), type, title: clean(title, 30) || `${name}'s table`, host: name, pw: pw ? lock(pw) : null,
         players: [name], spectators: new Set(), gone: new Set(), scores: { [name]: 0 }, phase: 'lobby', round: 0, g: null,
         away: new Map(), hostAway: 0, created: Date.now(),
+        opts: sanitize(ENGINES[type].options || [], opts),
       };
       games.set(g.id, g);
       gameOf.set(name, g.id);
@@ -176,6 +193,16 @@ module.exports = function initGames({ io, push, users, isBanned, clean, online }
       if (!already && g.spectators.size >= MAX_SPECTATORS && spectate) return socket.emit('game:error', 'too many spectators');
       const note = seatOrWatch(g, name, !spectate);
       if (note && note !== 'player' && note !== 'watching') socket.emit('game:notice', note);
+      emitAll(g);
+    });
+
+    // the host changes the table's options between rounds (a round in progress keeps the rules it started with)
+    socket.on('game:config', ({ id, opts, reset } = {}) => {
+      const g = mineNow(id);
+      if (!g || g.host !== name) return;
+      if (g.phase === 'playing') return socket.emit('game:error', 'options can be changed between rounds');
+      g.opts = sanitize(engine(g).options || [], opts, g.opts);
+      if (reset) engine(g).reset?.(g);
       emitAll(g);
     });
 

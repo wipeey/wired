@@ -2,7 +2,13 @@
 // A player who busts is topped up for the next hand. Blinds 10/20. Side pots are handled.
 const crypto = require('crypto');
 const { shuffle, active } = require('./util');
-const START = 1000, SB = 10, BB = 20;
+const OPTIONS = [
+  { key: 'start', label: 'Starting chips', type: 'num', min: 100, max: 100000, step: 100, def: 1000 },
+  { key: 'sb', label: 'Small blind', type: 'num', min: 1, max: 5000, step: 5, def: 10 },
+  { key: 'bb', label: 'Big blind', type: 'num', min: 2, max: 10000, step: 10, def: 20 },
+  { key: 'bust', label: 'When a player busts', type: 'pick', def: 'rebuy', choices: [['rebuy', 'topped up for the next hand'], ['sudden', 'sudden death: out for good']] },
+  { key: 'turnSecs', label: 'Time to act', type: 'num', min: 0, max: 180, step: 5, def: 45, unit: 's', hint: '0 = no limit; a timeout folds (or checks)' },
+];
 const RANKS = '23456789TJQKA';
 const SUITS = 'shdc';
 const DECK = [...RANKS].flatMap(r => [...SUITS].map(s => r + s));
@@ -66,6 +72,13 @@ function say(g, text) { g.log.push(text); if (g.log.length > 6) g.log.shift(); }
 function over(game) {
   game.phase = 'over';
   for (const p of game.players) game.scores[p] = game.chips[p] ?? 0;
+  if (game.opts.bust === 'sudden') {
+    const rich = game.players.filter(p => game.chips[p] > 0);
+    const busted = game.g.seats.filter(p => !(game.chips[p] > 0));
+    const g = game.g;
+    if (busted.length) g.result.text += ` · ${busted.join(', ')} ${busted.length > 1 ? 'are' : 'is'} out`;
+    if (rich.length === 1) { g.result.text += ` · ${rich[0]} wins the match!`; g.result.match = rich[0]; }
+  }
 }
 function uncontested(game) {
   const g = game.g, w = alive(game.g)[0];
@@ -119,7 +132,7 @@ function nextStreet(game) {
   const g = game.g;
   for (const p of g.seats) g.bets[p] = 0;
   g.curBet = 0;
-  g.minRaise = BB;
+  g.minRaise = g.bbAmt;
   if (g.street === 'river') return showdown(game);
   const [s, n] = NEXT[g.street];
   g.street = s;
@@ -148,21 +161,26 @@ function fold(game, who) {
 }
 
 module.exports = {
-  type: 'poker', label: 'Poker', min: 2, max: 6,
+  type: 'poker', label: 'Poker', min: 2, max: 6, options: OPTIONS,
   startRound(game) {
+    const o = game.opts, bigAmt = Math.max(o.bb, o.sb * 2), smallAmt = Math.min(o.sb, bigAmt);
     game.chips ||= {};
-    for (const p of game.players) if (!(game.chips[p] > 0)) game.chips[p] = START; // a bust player is topped up
-    const seats = active(game);
+    for (const p of game.players) {
+      if (game.chips[p] === undefined) game.chips[p] = o.start;
+      else if (!(game.chips[p] > 0) && o.bust === 'rebuy') game.chips[p] = o.start; // a bust player is topped up
+    }
+    const seats = active(game).filter(p => game.chips[p] > 0); // sudden death: the broke sit out
+    if (seats.length < 2) return game.chips && Object.values(game.chips).some(c => c > 0) ? 'the match is over — reset the chips in the options to play again' : 'not enough players with chips';
     const n = seats.length;
     const g = game.g = {
-      seats, deck: shuffle(DECK), hole: {}, board: [], street: 'preflop', dealer: (game.round - 1) % n,
+      seats, deck: shuffle(DECK), hole: {}, board: [], street: 'preflop', dealer: (game.round - 1) % n, sbAmt: smallAmt, bbAmt: bigAmt, turnSecs: o.turnSecs, deadline: 0,
       bets: Object.fromEntries(seats.map(p => [p, 0])), totals: Object.fromEntries(seats.map(p => [p, 0])),
-      folded: new Set(), allin: new Set(), needs: new Set(), curBet: BB, minRaise: BB, turn: null, result: null, revealed: [], log: [], seq: 0, event: 'start',
+      folded: new Set(), allin: new Set(), needs: new Set(), curBet: bigAmt, minRaise: bigAmt, turn: null, result: null, revealed: [], log: [], seq: 0, event: 'start',
     };
     for (const p of seats) g.hole[p] = [g.deck.pop(), g.deck.pop()];
     const sb = n === 2 ? g.dealer : (g.dealer + 1) % n, bb = (sb + 1) % n;
     g.sb = seats[sb]; g.bb = seats[bb];
-    pay(game, g.sb, SB); pay(game, g.bb, BB);
+    pay(game, g.sb, smallAmt); pay(game, g.bb, bigAmt);
     g.curBet = Math.max(g.bets[g.sb], g.bets[g.bb]);
     g.needs = new Set(canBet(g));
     // heads-up the dealer (small blind) acts first; otherwise the seat after the big blind
@@ -221,7 +239,7 @@ module.exports = {
     else if (![...g.needs].length) nextStreet(game);
   },
   standings(game) {
-    return game.players.map(p => ({ name: p, score: game.chips?.[p] ?? START, unit: 'chips' }));
+    return game.players.map(p => ({ name: p, score: game.chips?.[p] ?? game.opts.start, unit: 'chips' }));
   },
   view(game, who) {
     const g = game.g;
@@ -236,8 +254,28 @@ module.exports = {
       })),
       you: g.seats.includes(who) ? who : null,
       mine: mine ? { toCall, canCheck: toCall === 0, minTo: Math.min(g.curBet + g.minRaise, g.bets[who] + game.chips[who]), maxTo: g.bets[who] + game.chips[who] } : null,
-      result: g.result, log: g.log, seq: g.seq, event: g.event, blinds: [SB, BB],
+      result: g.result, log: g.log, seq: g.seq, event: g.event, blinds: [g.sbAmt, g.bbAmt], deadline: g.result ? 0 : g.deadline, sudden: game.opts.bust === 'sudden',
     };
   },
 };
+// the clock: whoever's turn it is gets turnSecs; a timeout checks if it is free, folds otherwise
+const E = module.exports;
+function sync(game) {
+  const g = game.g;
+  if (!g) return;
+  if (game.phase !== 'playing' || !g.turn || !g.turnSecs) { g.deadline = 0; g.clockFor = null; return; }
+  if (g.clockFor !== g.turn) { g.clockFor = g.turn; g.deadline = Date.now() + g.turnSecs * 1000; }
+}
+for (const fn of ['startRound', 'action', 'leave']) {
+  const orig = E[fn];
+  E[fn] = (game, ...rest) => { const r = orig.call(E, game, ...rest); sync(game); return r; };
+}
+E.tick = (game, now) => {
+  const g = game.g;
+  if (!g.deadline || now < g.deadline || !g.turn) return;
+  const who = g.turn;
+  g.seq++; g.event = 'fold';
+  E.action(game, who, { act: g.curBet - g.bets[who] > 0 ? 'fold' : 'check' });
+};
+E.reset = game => { game.chips = {}; for (const p of game.players) game.scores[p] = 0; };
 module.exports._eval = { evalFive, bestOf, cmp };

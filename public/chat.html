@@ -616,9 +616,11 @@
     </div>
     <div class="me" data-boot="3900">
       <span id="me">--</span>
+      <button class="ib" id="vcBtn" title="voice channels" aria-label="voice channels"><i class="ico" data-icon="phone"></i></button>
       <button class="ib" id="setBtn" title="settings" aria-label="settings"><i class="ico" data-icon="gear"></i></button>
       <button class="ib" id="pwBtn" title="change your password" aria-label="change your password"><i class="ico" data-icon="key"></i></button>
       <a id="adminLink" class="btn" href="/admin" target="_blank" rel="noopener" hidden>admin</a>
+      <a id="dlNav" class="btn" href="/downloads" target="_blank" rel="noopener" title="the desktop app">app</a>
       <form method="post" action="/logout"><button>disconnect</button></form>
     </div>
   </nav>
@@ -698,8 +700,11 @@
   <script src="/static/js/sfx.js"></script>
   <script src="/static/js/w95.js"></script>
   <script src="/static/js/settings.js"></script>
+  <script>if (/WiredDesktop/.test(navigator.userAgent)) document.getElementById('dlNav')?.remove()</script>
   <script src="/static/js/voice.js"></script>
+  <script src="/static/js/devices.js"></script>
   <script src="/static/js/call.js"></script>
+  <script src="/static/js/channels.js"></script>
   <script src="/static/js/ledfont.js"></script>
   <script src="/static/js/motd.js"></script>
   <script src="/static/js/decor.js"></script>

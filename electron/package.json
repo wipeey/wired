@@ -1,0 +1,32 @@
+{
+  "name": "wired-desktop",
+  "productName": "Wired",
+  "version": "1.0.0",
+  "description": "Wired, in its own window (Windows, macOS, Linux)",
+  "author": "wipeey",
+  "license": "MIT",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "app.wired.desktop",
+    "productName": "Wired",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "connect.html", "config.json", "package.json"],
+    "artifactName": "Wired-${os}-${arch}.${ext}",
+    "linux": { "target": ["AppImage", "deb"], "category": "Network", "maintainer": "wipeey" },
+    "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
+    "nsis": { "oneClick": true, "perMachine": false },
+    "mac": { "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }], "category": "public.app-category.social-networking" }
+  }
+}

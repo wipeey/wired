@@ -937,6 +937,7 @@
   const calls = initCalls(socket, () => online);
   window.__jam = initJam(socket, me, { onList: () => paintUsers() });
   WGames.init(socket, me, { flash: flashStatus });
+  WChannels.init(socket, calls, { flash: flashStatus, me: me.username, admin: me.role === 'admin' });
 
   // ── pictures: up to 10 MB (a bigger one is shrunk here, as webp), sent, then posted with the line's text as a caption ──
   const MAX_PIC = 10_000_000;
@@ -1206,6 +1207,7 @@
       if (parts.length < 3) return flashStatus('usage: /poll question | answer | answer');
       socket.emit('poll:create', { q: parts[0], options: parts.slice(1) });
     } },
+    channels: { help: 'voice channels: open a room (optionally locked with a password) and drop in and out', run: () => WChannels.open() },
     minigame: { args: '[chess|hangman|impostor|poker] [password]', help: 'open a minigame table: an invite block lands in the chat (alone: a window to choose; or reopen your table)', run: a => WGames.command(a) },
     voice: { help: 'the voice changer: sound like an alien, a demon, a robot… in your calls', run: () => WVoice.open() },
     help: { help: 'this list', run: () => openHelp() },
@@ -1546,6 +1548,7 @@
   }
   $('pwBtn').addEventListener('click', openPassword);
   $('setBtn').addEventListener('click', () => WSettings.open());
+  $('vcBtn').addEventListener('click', () => WChannels.open());
   // what the settings window's Profile tab needs
   window.WProfile = {
     name: me.username,

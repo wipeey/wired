@@ -37,6 +37,7 @@
       for (let i = 0; i < g.max; i++) lives.append(ctx.el('i', i < g.max - g.wrong ? '' : 'lost'));
       info.append(ctx.el('span', '', `${g.length} lettres`), lives,
         ctx.el('span', '', g.result ? g.result.text : mine ? '' : `${g.turn} is choosing…`));
+      if (g.deadline && !g.result) info.append(ctx.timer(g.deadline));
       if (mine) info.append(ctx.el('b', '', 'your turn!'));
       if (g.result && !g.result.won) info.append(ctx.el('span', '', `the word was: ${g.word}`));
       top.append(cv, info);
@@ -59,7 +60,7 @@
 
       if (mine) {
         const full = ctx.el('form', 'hg-full');
-        const input = Object.assign(ctx.el('input'), { placeholder: 'whole word? (-2 if wrong)', maxLength: 24, spellcheck: false, autocomplete: 'off' });
+        const input = Object.assign(ctx.el('input'), { placeholder: `whole word? (-${g.wordCost} if wrong)`, maxLength: 24, spellcheck: false, autocomplete: 'off' });
         input.dataset.keep = 'hg-word';
         input.value = ctx.state.word || '';
         input.addEventListener('input', () => { ctx.state.word = input.value; });

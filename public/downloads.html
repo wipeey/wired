@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WIRED :: downloads</title>
+  <style>
+    html, body { margin: 0; min-height: 100%; background: #000; color: #c8b993; font: 13px/1.6 "Courier New", Courier, "MS Gothic", monospace; }
+    body { display: grid; place-items: center; padding: 28px 16px; }
+    body::after { content: ''; position: fixed; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px); }
+    main { width: min(640px, 100%); display: grid; gap: 22px; }
+    h1 { margin: 0; font-size: 12px; letter-spacing: 0.5em; text-transform: uppercase; color: #d6708b; font-weight: 400; }
+    p { margin: 0; color: #8d8478; }
+    .best { display: grid; gap: 8px; padding: 18px; border: 1px solid #3a2a30; background: #0b0809; }
+    .best b { font-size: 11px; letter-spacing: 0.2em; text-transform: uppercase; color: #6f6468; font-weight: 400; }
+    a.dl { display: inline-block; padding: 9px 14px; color: #000; background: #d6708b; text-decoration: none; letter-spacing: 0.12em; text-transform: uppercase; font-size: 12px; justify-self: start; }
+    a.dl:hover { background: #e68ca3; }
+    h2 { margin: 0; font-size: 11px; letter-spacing: 0.3em; text-transform: uppercase; color: #6f6468; font-weight: 400; }
+    .grid { display: grid; gap: 8px; }
+    .row { display: grid; grid-template-columns: 90px 1fr auto; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid #241a1f; }
+    .row.me { border-color: #7a3e4f; }
+    .row span { color: #c8b993; }
+    .row small { color: #6f6468; }
+    .row a { color: #d6708b; text-decoration: none; border-bottom: 1px dotted #7a3e4f; }
+    .row a:hover { color: #e68ca3; }
+    .note { font-size: 11px; line-height: 1.7; }
+    code { color: #c8b993; background: #120d10; padding: 1px 5px; }
+    .back { color: #6f6468; font-size: 11px; letter-spacing: 0.12em; text-decoration: none; }
+    .back:hover { color: #c8b993; }
+  </style>
+</head>
+<body>
+  <script>if (/WiredDesktop/.test(navigator.userAgent)) location.replace('/')</script>
+  <main>
+    <h1>wired — desktop app</h1>
+    <p>the same wired, in its own window: calls, screen sharing and notifications without a browser tab.</p>
+    <section class="best" id="best" hidden></section>
+    <section>
+      <h2>all downloads</h2>
+      <div class="grid" id="all"></div>
+    </section>
+    <p class="note">on first launch the app asks where your wired lives: paste this site's address (<code id="here"></code>). <code>Ctrl+Shift+S</code> changes it later.<br>
+      Linux AppImage: make it executable first (<code>chmod +x Wired-linux-*.AppImage</code>). macOS: right-click → Open the first time (the app is not notarised).</p>
+    <a class="back" href="/">← back</a>
+  </main>
+  <script>
+    document.getElementById('here').textContent = location.origin;
+    const ua = navigator.userAgent, plat = navigator.userAgentData?.platform || navigator.platform || '';
+    const mine = /Win/i.test(plat + ua) ? 'win' : /Mac/i.test(plat) ? 'mac' : /Linux|X11/i.test(plat + ua) ? 'linux' : '';
+    const NAMES = { win: 'Windows', mac: 'macOS', linux: 'Linux' };
+    const size = n => (n ? ` · ${(n / 1048576).toFixed(0)} MB` : '');
+    fetch('/api/downloads').then(r => r.json()).then(({ files }) => {
+      const all = document.getElementById('all');
+      for (const os of ['win', 'mac', 'linux']) {
+        for (const f of files.filter(x => x.os === os)) {
+          const row = Object.assign(document.createElement('div'), { className: 'row' + (os === mine ? ' me' : '') });
+          const a = Object.assign(document.createElement('a'), { href: f.url, textContent: f.label });
+          a.rel = 'noopener';
+          row.append(Object.assign(document.createElement('span'), { textContent: NAMES[os] }), a, Object.assign(document.createElement('small'), { textContent: `${f.ext}${size(f.size)}` }));
+          all.append(row);
+        }
+      }
+      const pick = files.filter(x => x.os === mine).sort((a, b) => (b.main ? 1 : 0) - (a.main ? 1 : 0))[0];
+      if (pick) {
+        const best = document.getElementById('best');
+        best.hidden = false;
+        best.append(Object.assign(document.createElement('b'), { textContent: `for your computer (${NAMES[mine]})` }),
+          Object.assign(document.createElement('a'), { className: 'dl', href: pick.url, textContent: `download ${pick.label}` }));
+      }
+    });
+  </script>
+</body>
+</html>

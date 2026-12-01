@@ -18,6 +18,7 @@
   window.__chessPieces = P; // for the sprite check
 
   const FILES = 'abcdefgh';
+  const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
   const NAMES = { p: 'pawn', r: 'rook', n: 'knight', b: 'bishop', q: 'queen', k: 'king' };
 
   G.register('chess', {
@@ -44,6 +45,12 @@
         const cap = ctx.el('span', 'cap');
         for (const c of g.captured[color === 'w' ? 'b' : 'w']) cap.append(piece((color === 'w' ? 'b' : 'w') + c, 1)); // what this side has taken
         b.append(cap);
+        if (g.time) {
+          const left = g.time[color];
+          const run = g.ticking === color;
+          const clk = run ? ctx.timer(Date.now() + ctx.skew() + left, 'ch-clock') : ctx.el('span', 'mg-timer ch-clock', mmss(left));
+          b.append(clk);
+        }
         return b;
       };
       root.append(bar(flip ? g.white : g.black, flip ? 'w' : 'b'));
