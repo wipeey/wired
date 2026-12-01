@@ -348,6 +348,7 @@
     } else {
       li.append(...lead, '<', who, ...real, '> ', body);
     }
+    if (m.game) { li.classList.add('game'); li.append(WGames.card(m.game, m.from)); }
     if (m.img) li.append(picture(m.img, log));
     if (m.preview) li.append(previewCard(m.preview));
     paintReactions(li, m.reactions);
@@ -418,10 +419,10 @@
     const row = span('reacts', '');
     for (const [s, who] of list) {
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'react' + (who.includes(me.username) ? ' mine' : '') });
-      b.title = `:${s}: — ${who.join(', ')}`;
-      // who, written out (you as "you"); a long list is cut short, the tooltip has everyone
+      // only the count shows; the names are in a popover on hover (you as "you")
       const names = who.map(n => (n === me.username ? 'you' : n));
-      b.append(smileyImg(s), span('react-n', names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ')));
+      b.ariaLabel = `:${s}: — ${names.join(', ')}`;
+      b.append(smileyImg(s), span('react-n', String(who.length)), span('react-who', names.join(', ')));
       b.addEventListener('click', () => socket.emit('react', { id: li.dataset.id, s }));
       row.append(b);
     }
@@ -935,6 +936,7 @@
 
   const calls = initCalls(socket, () => online);
   window.__jam = initJam(socket, me, { onList: () => paintUsers() });
+  WGames.init(socket, me, { flash: flashStatus });
 
   // ── pictures: up to 10 MB (a bigger one is shrunk here, as webp), sent, then posted with the line's text as a caption ──
   const MAX_PIC = 10_000_000;
@@ -1204,6 +1206,7 @@
       if (parts.length < 3) return flashStatus('usage: /poll question | answer | answer');
       socket.emit('poll:create', { q: parts[0], options: parts.slice(1) });
     } },
+    minigame: { args: '[chess|hangman|impostor|poker] [password]', help: 'open a minigame table: an invite block lands in the chat (alone: a window to choose; or reopen your table)', run: a => WGames.command(a) },
     voice: { help: 'the voice changer: sound like an alien, a demon, a robot… in your calls', run: () => WVoice.open() },
     help: { help: 'this list', run: () => openHelp() },
   };
@@ -1474,19 +1477,45 @@
   }
 
   function openHelp() {
+    const PER = 6;
+    const cmds = Object.entries(COMMANDS).filter(([, c]) => !(c.hidden || (c.sysop && me.role !== 'admin')));
+    const tips = ['/minigame: chess, hangman, impostor, poker', '@ + Tab completes a name', ': and a few letters suggests a smiley', 'GIF searches giphy and sends the link', 'click a name to see its properties', '// sends a message that starts with /'];
+    const pages = [];
+    for (let i = 0; i < cmds.length; i += PER) pages.push(cmds.slice(i, i + PER));
+    pages.push(null); // the last page: tips
+    let n = 0;
     const body = el('div', 'help');
-    body.append(el('p', 'whisper', 'commands, typed in the message box:'));
-    const dl = el('dl', 'help-list');
-    for (const [name, c] of Object.entries(COMMANDS)) {
-      if (c.hidden || (c.sysop && me.role !== 'admin')) continue;
-      dl.append(el('dt', '', `/${name}${c.args ? ' ' + c.args : ''}`), el('dd', '', c.help));
+    const page = el('div', 'help-page');
+    const where = el('span', 'whisper');
+    const nav = el('div', 'help-nav');
+    body.append(page, nav);
+    function show() {
+      page.replaceChildren();
+      if (pages[n]) {
+        page.append(el('p', 'whisper', 'commands, typed in the message box:'));
+        const dl = el('dl', 'help-list');
+        for (const [name, c] of pages[n]) dl.append(el('dt', '', `/${name}${c.args ? ' ' + c.args : ''}`), el('dd', '', c.help));
+        page.append(dl);
+      } else {
+        page.append(el('p', 'whisper', 'good to know:'));
+        const ul = el('ul', 'help-tips');
+        for (const t of tips) ul.append(el('li', '', t));
+        page.append(ul);
+      }
+      where.textContent = `page ${n + 1} / ${pages.length}`;
+      prev.disabled = n === 0;
+      next.disabled = n === pages.length - 1;
     }
-    body.append(dl, el('hr', 'w95-rule'));
-    const tips = el('ul', 'help-tips');
-    for (const t of ['@ + Tab completes a name', ': and a few letters suggests a smiley', 'GIF searches giphy and sends the link', 'click a name to see its properties', '// sends a message that starts with /'])
-      tips.append(el('li', '', t));
-    body.append(tips);
-    WWin.open({ id: 'help', title: 'wired help', body, buttons: [{ label: 'OK', fn: w => w.close(), primary: true }], width: 460 });
+    const w = WWin.open({ id: 'help', title: 'wired help', body, width: 460, buttons: [
+      { label: '◀ Prev', fn: () => { n = Math.max(0, n - 1); show(); } },
+      { label: 'Next ▶', fn: () => { n = Math.min(pages.length - 1, n + 1); show(); } },
+      { label: 'OK', fn: w => w.close(), primary: true },
+    ] });
+    const [prev, next] = w.el.querySelectorAll('.w95-actions .w95btn');
+    nav.append(where);
+    show();
+    // ← → turn the pages
+    w.el.addEventListener('keydown', e => { if (e.key === 'ArrowLeft') prev.click(); else if (e.key === 'ArrowRight') next.click(); });
   }
 
   function openPassword() {
@@ -1517,6 +1546,15 @@
   }
   $('pwBtn').addEventListener('click', openPassword);
   $('setBtn').addEventListener('click', () => WSettings.open());
+  // what the settings window's Profile tab needs
+  window.WProfile = {
+    name: me.username,
+    pick: done => pickAvatar(done),
+    remove: async () => { await fetch('/api/me/avatar', { method: 'DELETE' }); flashStatus('picture removed'); },
+    hasPicture: () => !!avatarOf(me.username),
+    status: () => online.find(o => o.name === me.username)?.status || '',
+    setStatus: text => { socket.emit('status:set', text); flashStatus(text ? 'status set' : 'status cleared'); },
+  };
   paintTabs();
   $('msg').focus();
 })();

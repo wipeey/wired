@@ -402,7 +402,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     try {
       const prm = s.getParameters();
       if (!prm.encodings?.length) prm.encodings = [{}];
-      Object.assign(prm.encodings[0], { maxFramerate: 30, maxBitrate: 1_500_000 });
+      Object.assign(prm.encodings[0], { maxFramerate: 60, maxBitrate: 20_000_000 });
       await s.setParameters(prm);
     } catch {}
   }
@@ -529,7 +529,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
         try {
           const ap = a.getParameters();
           if (!ap.encodings?.length) ap.encodings = [{}];
-          ap.encodings[0].maxBitrate = 128_000; // music quality for the screen's sound
+          ap.encodings[0].maxBitrate = 510_000; // the most opus allows: full music quality for the screen's sound
           await a.setParameters(ap);
         } catch {}
       }
@@ -538,7 +538,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     try {
       const prm = s.getParameters();
       if (!prm.encodings?.length) prm.encodings = [{}];
-      Object.assign(prm.encodings[0], { maxFramerate: 60, maxBitrate: 12_000_000, scaleResolutionDownBy: 1 });
+      Object.assign(prm.encodings[0], { maxFramerate: 60, maxBitrate: 50_000_000, scaleResolutionDownBy: 1 });
       prm.degradationPreference = 'balanced'; // full size first, then as many of the 60 frames as the line allows
       await s.setParameters(prm);
     } catch {}

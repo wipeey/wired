@@ -573,3 +573,15 @@ html[data-theme="mono"]     { --pink: #e8e8e8; --pink-dim: #777; --bone: #cfcfcf
 .cp-name { display: flex; align-items: center; gap: 6px; }
 .cp-name .pfp { width: 28px; height: 28px; flex: none; }
 .cp-name .nm { overflow: hidden; text-overflow: ellipsis; }
+
+.set-tabs { display: flex; gap: 4px; margin-bottom: 2px; }
+.set-tab { padding: 2px 12px; color: var(--ash); background: #1a1215; border: 2px solid; border-color: #5a4048 #000 #000 #5a4048; letter-spacing: 0.1em; text-transform: uppercase; font-size: 11px; }
+.set-tab::before, .set-tab::after { content: none; }
+.set-tab[aria-selected="true"] { color: var(--pink); border-color: #000 #5a4048 #5a4048 #000; }
+.set-pane { display: grid; gap: 8px; min-height: 250px; align-content: start; }
+.set-pic { display: flex; gap: 14px; align-items: center; }
+.set-pic-btns { display: grid; gap: 6px; justify-items: start; }
+.set-pic-btns p { margin: 0; max-width: 200px; }
+.pfp.big { width: 96px; height: 96px; }
+.pfp.sm { width: 22px; height: 22px; }
+.set-status { display: flex; gap: 8px; } .set-status input { flex: 1; }

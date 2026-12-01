@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>WIRED</title>
   <link rel="stylesheet" href="/static/css/wired.css">
+  <link rel="stylesheet" href="/static/css/games.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 8 8%27 shape-rendering=%27crispEdges%27%3E%3Cpath fill=%27%23d6708b%27 d=%27M3 0h2v1h1v1h1v1h1v2H7v1H6v1H5v1H3V7H2V6H1V5H0V3h1V2h1V1h1z%27/%3E%3Cpath fill=%27%23000%27 d=%27M3 2h2v1h1v2H5v1H3V5H2V3h1z%27/%3E%3C/svg%3E">
   <style>
     body { display: flex; flex-direction: column; }
@@ -527,8 +528,18 @@
     .log li[data-id]:hover { background: rgba(255, 255, 255, 0.05); }
     .log li.replying:hover, .log li.found:hover { filter: brightness(1.15); }
 
-    /* who reacted, written out */
-    .log .react-n { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    /* who reacted: only the count shows; the names appear while the pointer is on the reaction */
+    .log .react { position: relative; }
+    .log .react-who { display: none; position: absolute; left: 0; bottom: calc(100% + 5px); z-index: 12; padding: 4px 8px; white-space: nowrap; text-align: left; font-size: 11px; color: var(--bone); background: #0a0607; border: 1px solid var(--pink-dim); box-shadow: 4px 4px 0 rgba(0, 0, 0, 0.55); pointer-events: none; }
+    .log .react:hover .react-who, .log .react:focus-visible .react-who { display: block; }
+
+    /* the GIF button: a small tag the same height as the icon buttons beside it */
+    #gifBtn { height: 22px; box-sizing: border-box; padding: 0 5px; align-items: center; line-height: 1; font: bold 10px/1 var(--font); letter-spacing: 0.08em; color: var(--ash); border: 1px solid var(--line); background: #0d0709; }
+    #gifBtn:hover, #gifBtn:focus-visible, #gifBtn[aria-expanded="true"] { color: var(--pink); border-color: var(--pink-dim); background: #140c0f; }
+
+    /* help, paginated */
+    .help-page { min-height: 230px; }
+    .help-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; font-size: 11px; color: var(--ash); }
 
     /* the gif box */
     #send > .gif-pick { position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 20; width: min(460px, calc(100% - 16px)); box-sizing: border-box; padding: 6px 8px 8px; background: #0a0607; border: 1px solid #4a3038; box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55); }
@@ -693,6 +704,12 @@
   <script src="/static/js/motd.js"></script>
   <script src="/static/js/decor.js"></script>
   <script src="/static/js/jam.js"></script>
+  <script src="/static/js/gamesfx.js"></script>
+  <script src="/static/js/games.js"></script>
+  <script src="/static/js/game-chess.js"></script>
+  <script src="/static/js/game-hangman.js"></script>
+  <script src="/static/js/game-impostor.js"></script>
+  <script src="/static/js/game-poker.js"></script>
   <script src="/static/js/smileys.js"></script>
   <script src="/socket.io/socket.io.js"></script>
   <script src="/static/js/chat.js"></script>

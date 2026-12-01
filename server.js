@@ -722,6 +722,9 @@ function push(msg) {
   for (const s of io.sockets.sockets.values()) s.emit('message', viewOf(msg, s.data.name));
 }
 
+// ── minigames (chess, hangman, impostor, poker): see games/manager.js ──
+const minigames = require('./games/manager')({ io, push, users, isBanned, clean, online });
+
 // ── polls: one at a time, opened by a sysop, voted live ──
 let poll = null; // { id, q, options: [{ text, votes: Set(name) }], by, open }
 function pollFor(viewer) {
@@ -744,7 +747,6 @@ io.use((socket, next) => {
 
 // ── calls: group voice rooms (WebRTC mesh: everyone connects to everyone; the server only relays) ──
 const RING_TIMEOUT = 30_000;
-const MAX_IN_CALL = 6;
 const calls = new Map(); // callId → { id, members: Map(socketId → { socket, name }), invited: Map(name → { by, timer }) }
 const inCall = new Map(); // username → callId (member or ringing)
 
@@ -1053,6 +1055,7 @@ io.on('connection', socket => {
   const name = socket.request.session.user;
   socket.data.name = name;
   socket.join(`user:${name}`);
+  minigames.onConnection(socket);
   socket.emit('roster', roster());
   socket.emit('motd', { text: motd.text });
   socket.emit('jam:list', [...jams.values()].map(jamPublic));
@@ -1228,7 +1231,6 @@ io.on('connection', socket => {
     let c = calls.get(inCall.get(name));
     if (c && !c.members.has(socket.id)) return; // ringing in another tab: answer that first
     if (inCall.has(to)) return socket.emit('call:notice', { name: to, reason: 'busy' });
-    if (c && c.members.size + c.invited.size >= MAX_IN_CALL) return socket.emit('call:notice', { name: to, reason: 'the room is full' });
     if (!c) {
       c = { id: crypto.randomUUID(), members: new Map([[socket.id, { socket, name }]]), invited: new Map() };
       calls.set(c.id, c);
