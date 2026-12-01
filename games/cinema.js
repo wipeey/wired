@@ -61,17 +61,50 @@ const lib = new Map(); // id → a finished film kept on disk: { id, name, size,
 const rmDir = d => { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} };
 const playable = c => !!c && (c.state === 'downloading' || c.state === 'ready');
 
-// ── the library, rebuilt from disk at start (anything unfinished is removed) ──
+// ── the library, rebuilt from disk at start ──
+// Whatever film file is in the cinema folder can be picked again: one with a valid fiche (meta.json) as it was, any other
+// (a download an older version never finished recording, a fiche that does not match the file) as "unverified": it is offered,
+// and if the file turns out to be cut short the player says so. Folders with no film in them are removed.
+const MIN_FILM = 10_000_000;
+function findFilm(dir, depth = 0) { // the biggest video file under dir
+  let best = null;
+  let names = [];
+  try { names = fs.readdirSync(dir, { withFileTypes: true }); } catch {}
+  for (const d of names) {
+    const f = path.join(dir, d.name);
+    if (d.isDirectory() && depth < 4) { const sub = findFilm(f, depth + 1); if (sub && (!best || sub.size > best.size)) best = sub; }
+    else if (d.isFile() && VIDEO.test(d.name) && !/^prepared\.tmp/.test(d.name)) {
+      try { const st = fs.statSync(f); if (!best || st.size > best.size) best = { file: f, size: st.size, mtime: st.mtimeMs }; } catch {}
+    }
+  }
+  return best;
+}
 function loadLibrary() {
   fs.mkdirSync(DIR, { recursive: true });
   for (const d of fs.readdirSync(DIR)) {
     const dir = path.join(DIR, d);
+    try { if (!fs.statSync(dir).isDirectory()) { rmDir(dir); continue; } } catch { continue; }
+    try { fs.rmSync(path.join(dir, 'prepared.tmp.mp4'), { force: true }); } catch {}
+    let m = null;
+    try { m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8')); } catch {}
     try {
-      try { fs.rmSync(path.join(dir, 'prepared.tmp.mp4'), { force: true }); } catch {}
-      const m = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
-      const filePath = path.join(dir, m.rel);
-      if (path.relative(dir, filePath).startsWith('..') || fs.statSync(filePath).size !== m.size) throw new Error('incomplete');
-      lib.set(m.id, { id: m.id, name: m.name, size: m.size, ext: m.ext, dir, filePath, addedAt: m.addedAt, probe: m.probe || null, subs: m.subs || [] });
+      if (m) {
+        const filePath = path.join(dir, m.rel);
+        if (!path.relative(dir, filePath).startsWith('..') && fs.existsSync(filePath)) {
+          const size = fs.statSync(filePath).size;
+          lib.set(m.id, { id: m.id, name: m.name, size, ext: m.ext, dir, filePath, addedAt: m.addedAt, probe: m.probe || null, subs: m.subs || [], unverified: size !== m.size });
+          continue;
+        }
+      }
+      const found = findFilm(dir);
+      if (!found || found.size < MIN_FILM) throw new Error('no film here');
+      const base = path.basename(found.file);
+      const entry = {
+        id: d, name: base.replace(/\.[^.]+$/, '').replace(/[._]+/g, ' ').trim() || 'film', size: found.size, ext: path.extname(base).slice(1).toLowerCase(),
+        dir, filePath: found.file, addedAt: found.mtime, probe: null, subs: [], unverified: true,
+      };
+      lib.set(entry.id, entry);
+      saveMeta(entry);
     } catch { rmDir(dir); }
   }
 }
@@ -176,7 +209,7 @@ function finalize(c) {
   c.state = 'ready';
   c.stats = { progress: 1, speed: 0, peers: 0, eta: 0 };
   // subtitle files that came with the torrent, read from disk now that everything is there
-  for (const [sf, done] of c.subFiles) if (!done) { c.subFiles.set(sf, true); importSubFile(c, path.join(c.dir, sf.path), sf.name); }
+  for (const [sf, done] of c.subFiles) if (!done && sf.progress >= 1) { c.subFiles.set(sf, true); importSubFile(c, path.join(c.dir, sf.path), sf.name); }
   const entry = { id: c.id, name: c.name, size: c.size, ext: c.ext, dir: c.dir, filePath: c.filePath, addedAt: Date.now(), probe: c.probe, subs: c.subs };
   lib.set(c.id, entry);
   saveMeta(entry);
@@ -203,7 +236,9 @@ function pickFromLibrary(id) {
   cur = { id, key: crypto.randomBytes(16).toString('hex'), probe: f.probe, dir: f.dir, torrent: null, file: null, subFiles: new Map(), subs: f.subs, open: 0, local: true, filePath: f.filePath, name: f.name, size: f.size, ext: f.ext, state: 'ready', error: '', by: '', stats: { progress: 1, speed: 0, peers: 0, eta: 0 }, embeddedDone: true };
   resetPlayback();
   game.g.subRev++;
-  if (!f.probe) { cur.embeddedDone = false; probe(cur, 0); } else maybePrepare(cur);
+  if (!f.probe) { cur.embeddedDone = false; probe(cur, 0); }
+  else if (!Number.isInteger(f.probe.aindex) || !Number.isInteger(f.probe.vindex)) { cur.probe = null; probe(cur, 0); } // kept by an older version: read the streams again
+  else maybePrepare(cur);
   bump();
 }
 
@@ -241,6 +276,9 @@ function probe(c, attempt) {
     } catch { setTimeout(() => probe(c, attempt + 1), 15_000); }
   });
 }
+// which streams to take: the ones the probe found, else the first video and the first audio (if any)
+const vmap = pr => ['-map', Number.isInteger(pr?.vindex) ? `0:${pr.vindex}` : '0:v:0'];
+const amap = pr => ['-map', Number.isInteger(pr?.aindex) && pr.aindex >= 0 ? `0:${pr.aindex}` : '0:a:0?'];
 const needsConversion = pr => !!pr && (!BROWSER_VIDEO.has(pr.vcodec) || (pr.vcodec === 'h264' && pr.pix && pr.pix !== 'yuv420p') || BAD_AUDIO.has(pr.acodec));
 async function maybeExtract(c) {
   if (c.local && c.probe && !c.embeddedDone) {
@@ -267,7 +305,7 @@ async function maybePrepare(c) {
   const copyVideo = pr.vcodec === 'h264' && pr.pix === 'yuv420p';
   const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-vf', `scale=-2:'min(${MAX_H},ih)'`];
   const args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:1', '-y', '-i', c.filePath,
-    '-map', `0:${pr.vindex ?? 0}`, ...(pr.aindex < 0 ? [] : ['-map', `0:${pr.aindex ?? 'a:0'}`]), '-sn', '-dn', ...video,
+    ...vmap(pr), ...amap(pr), '-sn', '-dn', ...video,
     '-c:a', 'aac', '-b:a', '160k', '-ac', '2', '-movflags', '+faststart', out];
   const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
   procs.add(ff);
@@ -421,6 +459,8 @@ const E = {
   tick() {
     if (!cur || !cur.torrent || cur.state !== 'downloading') return false;
     const t = cur.torrent, f = cur.file;
+    // (the torrent's 'done' event is not always sent: a file that is all there is complete)
+    if (f.progress >= 1 && !cur.local) { finalize(cur); return true; }
     const before = JSON.stringify(cur.stats);
     cur.stats = { progress: +f.progress.toFixed(4), speed: Math.round(t.downloadSpeed), peers: t.numPeers, eta: f.progress < 1 ? Math.round((t.timeRemaining || 0) / 1000) : 0 };
     // subtitle files that came with the torrent become subtitles as soon as they are complete (they are small)
@@ -448,7 +488,7 @@ const E = {
       compat: SERVER_CONVERT,                               // the server can convert for browsers
       duration: cur.probe?.duration || 0,
       codecs: cur.probe ? `${cur.probe.vcodec || '?'} / ${cur.probe.acodec || 'no sound'}` : '',
-      vcodec: cur.probe?.vcodec || '', pix: cur.probe?.pix || '', acodec: cur.probe?.acodec || '', vindex: cur.probe?.vindex ?? 0, aindex: cur.probe?.aindex ?? -1,
+      vcodec: cur.probe?.vcodec || '', pix: cur.probe?.pix || '', acodec: cur.probe?.acodec || '', vindex: Number.isInteger(cur.probe?.vindex) ? cur.probe.vindex : -1, aindex: Number.isInteger(cur.probe?.aindex) ? cur.probe.aindex : -1,
       convertError: cur.convertError || '', convertSpeed: cur.convertSpeed || 0,
       prepare: cur.prepare || null, prepared: !!cur.prepared,
       convert: needsConversion(cur.probe),                  // this film will not play as it is: start in converted mode
@@ -457,7 +497,7 @@ const E = {
     return {
       film, playing: s.playing, pos: s.pos, at: s.at, seq: s.seq, event: s.event, control: g.opts.control,
       subs: (cur?.subs || []).map(x => ({ id: x.id, label: x.label, by: x.by })),
-      library: [...lib.values()].sort((a, b) => b.addedAt - a.addedAt).map(f => ({ id: f.id, name: f.name, size: f.size, at: f.addedAt, current: cur?.id === f.id })),
+      library: [...lib.values()].sort((a, b) => b.addedAt - a.addedAt).map(f => ({ id: f.id, name: f.name, size: f.size, at: f.addedAt, current: cur?.id === f.id, unverified: !!f.unverified })),
     };
   },
 
@@ -480,7 +520,7 @@ const E = {
       const video = copyVideo ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', low ? '30' : '24', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', `scale=-2:'min(${maxH},ih)'`];
       const input = c.local ? c.filePath : `${base}/cinema/stream?f=${c.id}&k=${c.key}`;
       const args = ['-hide_banner', '-loglevel', 'error', '-nostats', '-progress', 'pipe:2', ...(t ? ['-ss', String(t)] : []), '-i', input,
-        '-map', `0:${pr?.vindex ?? 0}`, ...(pr && pr.aindex < 0 ? [] : ['-map', pr ? `0:${pr.aindex}` : '0:a:0?']), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
+        ...vmap(pr), ...amap(pr), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '160k', '-ac', '2',
         '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'];
       const ff = spawn('ffmpeg', args, { stdio: ['ignore', 'pipe', 'pipe'] });
       procs.add(ff);

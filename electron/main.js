@@ -5,6 +5,7 @@ const { app, BrowserWindow, Menu, session, shell, ipcMain, desktopCapturer, dial
 const { autoUpdater } = require('electron-updater');
 const fs = require('fs');
 const http = require('http');
+const https = require('https');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const path = require('path');
@@ -92,6 +93,8 @@ function checkUpdates(manual = false) {
 // Chromium on Linux has no decoder for) are converted here, by an ffmpeg that travels with the app (Linux) or the system's,
 // from the film's own stream on the Wired server. The server does no work, the picture is as good as the original.
 // The converted stream is served to the page on 127.0.0.1, behind a key only this app's pages know.
+// ffmpeg never touches the network itself: the static ffmpeg we bundle crashes (SEGV) on https / DNS on some Linux systems, so
+// this app fetches the film (Node does it fine, with the session's cookie) and hands ffmpeg a plain http://127.0.0.1 address.
 function ffmpegBin() {
   if (process.env.WIRED_FFMPEG) return process.env.WIRED_FFMPEG;
   try { const p = (require('ffmpeg-static') || '').replace('app.asar', 'app.asar.unpacked'); if (p && fs.existsSync(p)) return p; } catch {}
@@ -107,16 +110,33 @@ function startConverter() {
   conv.server = http.createServer(async (req, res) => {
     try {
       const u = new URL(req.url, 'http://127.0.0.1');
-      if (u.pathname !== '/t' || u.searchParams.get('k') !== conv.key) return res.writeHead(404).end();
+      if (u.searchParams.get('k') !== conv.key) return res.writeHead(404).end();
       const origin = serverUrl();
+      // the film itself, from the Wired server (Range supported, so ffmpeg can seek)
+      if (u.pathname === '/s') {
+        const target = new URL(u.searchParams.get('p') || '', origin);
+        if (!origin || target.origin !== origin) return res.writeHead(403).end();
+        const up = (target.protocol === 'https:' ? https : http).get(target, { headers: { cookie: await cookieFor(origin), ...(req.headers.range ? { range: req.headers.range } : {}) } }, r => {
+          const h = {};
+          for (const k of ['content-type', 'content-length', 'content-range', 'accept-ranges']) if (r.headers[k]) h[k] = r.headers[k];
+          res.writeHead(r.statusCode || 502, h);
+          r.pipe(res);
+          res.on('close', () => r.destroy());
+        });
+        up.on('error', () => { try { res.writeHead(502).end(); } catch {} });
+        res.on('close', () => up.destroy());
+        return;
+      }
+      if (u.pathname !== '/t') return res.writeHead(404).end();
       const src = new URL(u.searchParams.get('src') || '', origin);
       if (!origin || src.origin !== origin) return res.writeHead(403).end();
       const num = (k, d) => (Number.isFinite(+u.searchParams.get(k)) && u.searchParams.get(k) !== null ? +u.searchParams.get(k) : d);
-      const t = Math.max(0, num('t', 0)), vi = num('vi', 0), ai = num('ai', -1);
+      const t = Math.max(0, num('t', 0)), vi = num('vi', -1), ai = num('ai', -1); // -1: not known, ffmpeg picks the first of each
       const copy = u.searchParams.get('copy') === '1' && t < 1; // the picture is fine (H.264): only the sound is converted
       const video = copy ? ['-c:v', 'copy'] : ['-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '22', '-pix_fmt', 'yuv420p', '-g', '48', '-vf', "scale=-2:'min(1080,ih)'"];
-      const args = ['-hide_banner', '-loglevel', 'error', '-headers', `Cookie: ${await cookieFor(origin)}\r\n`, ...(t ? ['-ss', String(t)] : []), '-i', src.href,
-        '-map', `0:${vi}`, ...(ai < 0 ? [] : ['-map', `0:${ai}`]), '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
+      const local = `http://127.0.0.1:${conv.port}/s?k=${conv.key}&p=${encodeURIComponent(src.pathname + src.search)}`;
+      const args = ['-hide_banner', '-loglevel', 'error', ...(t ? ['-ss', String(t)] : []), '-i', local,
+        '-map', vi >= 0 ? `0:${vi}` : '0:v:0', '-map', ai >= 0 ? `0:${ai}` : '0:a:0?', '-sn', '-dn', ...video, '-c:a', 'aac', '-b:a', '192k', '-ac', '2',
         '-f', 'mp4', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', 'pipe:1'];
       const ff = spawn(ffmpegBin(), args, { stdio: ['ignore', 'pipe', 'pipe'] });
       let sent = false, err = '';
@@ -177,7 +197,17 @@ app.whenReady().then(() => {
     try {
       const src = new URL(String(srcPath), origin);
       if (src.origin !== origin) return 0;
-      const r = spawnSync(ffmpegBin(), ['-hide_banner', '-headers', `Cookie: ${await cookieFor(origin)}\r\n`, '-i', src.href], { encoding: 'utf8', timeout: 60_000 });
+      startConverter();
+      for (let i = 0; i < 50 && !conv.port; i++) await new Promise(r => setTimeout(r, 20));
+      const local = `http://127.0.0.1:${conv.port}/s?k=${conv.key}&p=${encodeURIComponent(src.pathname + src.search)}`;
+      const r = await new Promise(done => { // (async, not spawnSync: the proxy above lives in this very process)
+        const ff = spawn(ffmpegBin(), ['-hide_banner', '-i', local], { stdio: ['ignore', 'ignore', 'pipe'] });
+        let err = '';
+        ff.stderr.on('data', d => { err += d; });
+        const to = setTimeout(() => ff.kill('SIGKILL'), 60_000);
+        ff.on('close', () => { clearTimeout(to); done({ stderr: err }); });
+        ff.on('error', () => { clearTimeout(to); done({ stderr: '' }); });
+      });
       const m = /Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/.exec(r.stderr || '');
       return m ? +m[1] * 3600 + +m[2] * 60 + +m[3] : 0;
     } catch { return 0; }

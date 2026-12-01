@@ -156,7 +156,7 @@
         let url = '';
         if (S.compat && S.local) {
           // converted on this computer: ffmpeg reads the film from the server, the picture and sound come out in H.264 / AAC
-          url = await D.localConvert({ src: `/cinema/stream?f=${f.id}`, t: S.base, copy: f.vcodec === 'h264' && f.pix === 'yuv420p', vi: f.vindex, ai: f.aindex });
+          url = await D.localConvert({ src: `/cinema/stream?f=${f.id}`, t: S.base, copy: f.vcodec === 'h264' && f.pix === 'yuv420p', vi: Number.isInteger(f.vindex) ? f.vindex : -1, ai: Number.isInteger(f.aindex) ? f.aindex : -1 });
           if (tok !== loadTok) return;
           if (!url) S.local = false;
         }
@@ -418,7 +418,7 @@
       libBox.append(cx.el('p', 'cin-mh', 'the last film downloaded, still on the server'));
       for (const r of rows) {
         const row = cx.el('div', 'cin-libr' + (r.current ? ' on' : ''));
-        row.append(cx.el('span', 'cin-libn', r.name), cx.el('span', 'cin-libs', size(r.size)));
+        row.append(cx.el('span', 'cin-libn', r.name), cx.el('span', 'cin-libs', `${size(r.size)}${r.unverified ? ' · not verified' : ''}`));
         const play = cx.btn(r.current ? 'playing' : 'Play', () => { cx.send({ library: r.id }); p.hidden = true; }, 'cin-mx');
         play.disabled = r.current;
         const del = cx.btn('×', () => { if (confirm(`delete “${r.name}” from the server?`)) cx.send({ deleteFilm: r.id }); }, 'cin-mx');
