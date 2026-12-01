@@ -35,6 +35,9 @@ const HAS_FFMPEG = ['ffmpeg', 'ffprobe'].every(b => { try { return spawnSync(b, 
 // the picture of a converted film: 1080p at most with a few cores, 720p on a small server; ?q=low (the player asks for it
 // when the conversion cannot keep up with real time) is 480p
 const MAX_H = os.cpus().length >= 8 ? 1080 : 720;
+// The server converts films live for browsers only when asked to (WIRED_CINEMA_SERVER_CONVERT=1): it is CPU the server may not
+// have, and a conversion slower than the film means endless buffering. The desktop app converts on the viewer's own computer.
+const SERVER_CONVERT = HAS_FFMPEG && process.env.WIRED_CINEMA_SERVER_CONVERT === '1';
 const MAX_COMPAT = 3;            // simultaneous conversions: it is the server's CPU doing the work
 const TEXT_SUBS = new Set(['subrip', 'srt', 'ass', 'ssa', 'webvtt', 'mov_text', 'text']); // picture-based subtitles (pgs, dvd) cannot be turned into text
 const LANGS = { eng: 'English', fre: 'French', fra: 'French', spa: 'Spanish', ger: 'German', deu: 'German', ita: 'Italian', por: 'Portuguese', jpn: 'Japanese', rus: 'Russian', ara: 'Arabic', chi: 'Chinese', zho: 'Chinese', kor: 'Korean', dut: 'Dutch', nld: 'Dutch', pol: 'Polish', tur: 'Turkish', swe: 'Swedish', und: 'Subtitles' };
@@ -440,9 +443,9 @@ const E = {
     const s = g.g;
     if (!s) return null;
     const film = cur ? {
-      id: cur.id, state: cur.state, error: cur.error, name: cur.name, size: cur.size, ext: cur.ext || '', warn: HAS_FFMPEG ? '' : (WARN[cur.ext] || ''),
+      id: cur.id, state: cur.state, error: cur.error, name: cur.name, size: cur.size, ext: cur.ext || '', warn: WARN[cur.ext] || '',
       ...cur.stats, by: cur.by,
-      compat: HAS_FFMPEG,                                   // the server can convert for browsers
+      compat: SERVER_CONVERT,                               // the server can convert for browsers
       duration: cur.probe?.duration || 0,
       codecs: cur.probe ? `${cur.probe.vcodec || '?'} / ${cur.probe.acodec || 'no sound'}` : '',
       vcodec: cur.probe?.vcodec || '', pix: cur.probe?.pix || '', acodec: cur.probe?.acodec || '', vindex: cur.probe?.vindex ?? 0, aindex: cur.probe?.aindex ?? -1,
@@ -467,7 +470,7 @@ const E = {
     // the film converted to H.264 / AAC, as fragmented mp4, starting at ?t= seconds (a seek = a new request)
     compat(req, res) {
       const c = cur;
-      if (!playable(c) || req.query.f !== c.id || !HAS_FFMPEG || !base) return res.status(404).end();
+      if (!playable(c) || req.query.f !== c.id || !SERVER_CONVERT || !base) return res.status(404).end();
       if (compatRunning >= MAX_COMPAT) { c.convertError = `the server is already converting for ${MAX_COMPAT} viewers: try again in a moment`; bump(); return res.status(503).type('text').send(c.convertError); }
       const t = Math.max(0, Math.min(1e5, +req.query.t || 0));
       const pr = c.probe;

@@ -100,7 +100,7 @@
         if (S.compat && S.local && c.g?.film?.compat) { S.local = false; c.vErr = ''; loadSrc(Math.max(0, pos() || expected())); paintMsg(); return; }
         const why = v.error?.message ? ` (player: ${v.error.message})` : '';
         c.vErr = (v.error?.code === 4
-          ? (c.g?.film?.compat ? 'this film cannot be played (even converted)' : 'this browser cannot play that format (or its sound / video codec). the server has no ffmpeg to convert it.')
+          ? (c.g?.film?.compat ? 'this film cannot be played (even converted)' : 'this browser cannot play that format (HEVC, E-AC-3 / DTS sound…). open the film in the Wired desktop app: it converts it on your computer.')
           : 'the film stopped loading') + why;
         // what did the server actually answer for this stream? (a 4xx / 5xx page is "not a film" to the player)
         const src = v.currentSrc;
@@ -358,7 +358,7 @@
         c.dlText.textContent = `preparing the film for smooth playback… ${f.prepare.pct}%${f.prepare.eta ? ` · about ${eta(f.prepare.eta)} left` : ''} (you can already watch, it may stutter)`;
       } else if (f?.state === 'metadata') { c.dl.hidden = false; c.dlFill.style.width = '4%'; c.dlText.textContent = 'fetching the torrent…'; }
       c.root.classList.toggle('nofilm', !playable(f));
-      if (f?.warn && !c.warned?.has(f.id)) { (c.warned ||= new Set()).add(f.id); ctx.flash?.(f.warn); }
+      if (f?.warn && !localOK && !f.compat && !c.warned?.has(f.id)) { (c.warned ||= new Set()).add(f.id); ctx.flash?.(f.warn); }
       c.syncTracks(g);
       c.paintMenu();
       c.paintMsg();
