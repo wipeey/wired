@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 if (!app.requestSingleInstanceLock()) app.quit();
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required'); // the ambience and sounds play without a click first
 if (process.platform === 'linux') app.commandLine.appendSwitch('enable-features', 'WebRTCPipeWireCapturer'); // screen sharing on Wayland
 
 const SAVED = () => path.join(app.getPath('userData'), 'server.json');
@@ -28,8 +29,8 @@ function load() {
 
 function create() {
   win = new BrowserWindow({
-    width: 1360, height: 860, minWidth: 720, minHeight: 520, backgroundColor: '#05060d', title: 'Wired', autoHideMenuBar: true,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false },
+    width: 1360, height: 860, minWidth: 720, minHeight: 520, backgroundColor: '#05060d', title: 'Wired', icon: path.join(__dirname, 'build', 'icon.png'), autoHideMenuBar: true,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false, autoplayPolicy: 'no-user-gesture-required' },
   });
   win.on('page-title-updated', e => e.preventDefault()); // the title stays "Wired" (the page's own shows unread counts in the tab)
   win.webContents.setWindowOpenHandler(({ url }) => {

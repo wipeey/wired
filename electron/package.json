@@ -1,7 +1,7 @@
 {
   "name": "wired-desktop",
   "productName": "Wired",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Wired, in its own window (Windows, macOS, Linux)",
   "author": "wipeey",
   "homepage": "https://github.com/wipeey/wired",
@@ -23,7 +23,8 @@
     "appId": "app.wired.desktop",
     "productName": "Wired",
     "directories": { "output": "dist" },
-    "files": ["main.js", "preload.js", "connect.html", "config.json", "package.json"],
+    "files": ["main.js", "preload.js", "connect.html", "config.json", "package.json", "build/icon.png"],
+    "icon": "build/icon.png",
     "artifactName": "Wired-${os}-${arch}.${ext}",
     "linux": { "target": ["AppImage", "deb"], "category": "Network", "maintainer": "wipeey" },
     "win": { "target": [{ "target": "nsis", "arch": ["x64"] }] },
