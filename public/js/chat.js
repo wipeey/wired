@@ -634,7 +634,7 @@
     }
     if (tab === 'jams') {
       $('users').replaceChildren(...(window.__jam?.renderList() || []));
-      $('count').textContent = pad(window.__jam?.count() || 0);
+      $('count').textContent = `${pad(window.__jam?.count() || 0)} jams`;
       return;
     }
     const here = new Set(online.map(u => u.name));
@@ -709,7 +709,7 @@
       }
       return lines;
     }));
-    $('count').textContent = tab === 'all' ? `${pad(online.length)}/${pad(roster.length)}` : pad(online.length);
+    $('count').textContent = tab === 'all' ? `${pad(online.length)} of ${pad(roster.length)} online` : `${pad(online.length)} present`;
   }
 
   let present = null; // names seen in the last list, to hear arrivals and departures

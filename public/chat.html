@@ -524,6 +524,7 @@
       50% { transform: translate(5px, -2px); }
       75% { transform: translate(-3px, -1px); }
     }
+    .foot-count { color: var(--pink); letter-spacing: 0.12em; margin-bottom: 4px; min-height: 1.5em; }
     .users-foot { margin-top: auto; padding: 8px 12px; border-top: 1px solid var(--line); }
 
     @media (max-width: 760px) {
@@ -681,10 +682,10 @@
     </section>
 
     <aside class="panel" data-boot="5650" data-fill="6000">
-      <header data-boot="6150"><span class="tabs" role="tablist"><i class="ico" data-icon="users"></i><button class="tab" role="tab" data-tab="present">present</button><span class="sep">|</span><button class="tab" role="tab" data-tab="all">all</button><span class="sep">|</span><button class="tab" role="tab" data-tab="jams">jams</button><span class="sep">|</span><button class="tab" role="tab" data-tab="voice">voice</button></span><span id="count">0</span></header>
+      <header data-boot="6150"><span class="tabs" role="tablist"><i class="ico" data-icon="users"></i><button class="tab" role="tab" data-tab="present">present</button><span class="sep">|</span><button class="tab" role="tab" data-tab="all">all</button><span class="sep">|</span><button class="tab" role="tab" data-tab="jams">jams</button><span class="sep">|</span><button class="tab" role="tab" data-tab="voice">voice</button></span></header>
       <ul id="users" data-boot="6400"></ul>
       <div class="poll" id="poll" aria-live="polite" hidden></div>
-      <div class="users-foot whisper" data-boot="6700">no matter where you are,<br>everyone is always<br>connected.</div>
+      <div class="users-foot whisper" data-boot="6700"><div id="count" class="foot-count"></div>no matter where you are,<br>everyone is always<br>connected.</div>
     </aside>
   </main>
 
