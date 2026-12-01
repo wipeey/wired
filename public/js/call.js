@@ -280,6 +280,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     socket.emit('call:decline', ringing.callId);
     ringing = null;
     WSfx.stop('ringIn');
+    WSfx.play('hangup');
     document.title = baseTitle;
     showEnd('declined');
   }
@@ -684,10 +685,13 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
     if (!call) return;
     updateTitle();
     const el = (tag, cls, text) => Object.assign(document.createElement(tag), { className: cls || '', textContent: text ?? '' });
-    const row = (cls, name, tag, tagCls) => {
+    const row = (cls, name, tag, tagCls, who) => {
       const r = el('div', `cp ${cls}`);
-      const n = el('span', 'cp-name', name);
+      // a profile picture, the nickname beside it
+      const n = el('span', 'cp-name');
       n.title = name;
+      if (who && window.WAvatar) n.append(WAvatar.el(who));
+      n.append(el('span', 'nm', name));
       r.append(n, el('span', `cp-tag ${tagCls || ''}`, tag));
       return r;
     };
@@ -704,12 +708,12 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
       return b;
     };
     const rows = [];
-    const mine = row('me', `${me() || 'you'} (you)`, call.micOff ? 'mic off' : 'mic', call.micOff ? 'bad' : 'ok');
+    const mine = row('me', `${me() || 'you'} (you)`, call.micOff ? 'mic off' : 'mic', call.micOff ? 'bad' : 'ok', me());
     mine.append(meter('me'), btn(call.micOff ? 'speakeroff' : 'speaker', call.micOff ? 'turn your mic back on' : 'mute your mic', toggleMic), el('span'), el('span'));
     rows.push(mine);
     for (const p of call.peers.values()) {
       const tag = p.state === 'connected' ? p.route : p.state === 'failed' ? 'no route' : p.state;
-      const r = row('', p.name, tag, p.state === 'connected' ? 'ok' : p.state === 'failed' ? 'bad' : '');
+      const r = row('', p.name, tag, p.state === 'connected' ? 'ok' : p.state === 'failed' ? 'bad' : '', p.name);
       const mm = meter(p.sid);
       const range = Object.assign(el('input'), { type: 'range', min: 0, max: 200, step: 5, value: peerVol(p.name) });
       range.ariaLabel = `volume of ${p.name}`;
@@ -737,7 +741,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
       if (p.why) rows.push(el('div', 'cp-why', p.why));
     }
     for (const n of call.invited) {
-      const r = row('wait', n, 'ringing…');
+      const r = row('wait', n, 'ringing…', '', n);
       r.append(el('span'), el('span'), el('span'), el('span'));
       rows.push(r);
     }
@@ -846,6 +850,7 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   }
   function finish(reason) {
     if (!call) return;
+    WSfx.play('hangup');
     stopShare();
     stopCam();
     [...screens.keys()].forEach(closeScreen);
@@ -877,5 +882,5 @@ window.initCalls = function initCalls(socket, getOnline = () => []) {
   });
   addEventListener('beforeunload', () => (call || ringing) && hangup());
 
-  return { placeCall, get busy() { return !!(call || ringing); } };
+  return { placeCall, refresh: () => call && renderPeople(), get busy() { return !!(call || ringing); } };
 };

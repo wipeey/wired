@@ -75,6 +75,19 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
     body.addEventListener('submit', e => { e.preventDefault(); go(w); });
   }
 
+  // who is listening: a profile picture each, the nickname under it
+  function paintWho() {
+    if (!winEl || !st) return;
+    const box = winEl.querySelector('.jam-people');
+    box.replaceChildren(...st.members.map(n => {
+      const p = el('div', 'jam-p' + (n === me.username ? ' me' : '') + (n === st.host ? ' host' : ''));
+      p.title = n === st.host ? `${n} — host` : n;
+      p.append(window.WAvatar ? WAvatar.el(n) : el('span', 'pfp pfp-none'), el('span', 'nm', n));
+      return p;
+    }));
+    winEl.querySelector('.jam-count').textContent = `${st.members.length} listening`;
+  }
+
   // ── the window ────────────────────────────────────────────────
   function buildWin() {
     winEl = el('div', 'w95 jamwin');
@@ -103,7 +116,8 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
         </form>
         <p class="jam-err" role="status"></p>
         <ol class="jam-queue"></ol>
-        <div class="jam-foot whisper"><span class="jam-who"></span><span class="jam-mode"></span></div>
+        <div class="jam-people" aria-label="listening"></div>
+        <div class="jam-foot whisper"><span class="jam-count"></span><span class="jam-mode"></span></div>
       </div>`;
     document.body.append(winEl);
     const q = s => winEl.querySelector(s);
@@ -168,7 +182,7 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
       : st.current.provider === 'bandcamp' && !st.current.stream ? 'this bandcamp page has no stream: press ▶ on its player yourself.'
       : st.current.provider === 'spotify' ? 'spotify plays whole tracks only if you are logged into spotify in this browser (30 s otherwise).'
       : '';
-    q('.jam-who').textContent = `listening: ${st.members.join(', ')}`;
+    paintWho();
     // the host decides who picks; others just see it
     const mode = q('.jam-mode');
     mode.replaceChildren();
@@ -480,5 +494,5 @@ window.initJam = function initJam(socket, me, { onList = () => {} } = {}) {
   // the jam I'm in, as the list shows it (name, members…), or null
   const current = () => (st ? list.find(j => j.id === st.id) || null : null);
   const invite = who => socket.emit('jam:invite', who);
-  return { renderList, count: () => list.length, open: showWin, jamOfUser, join, current, invite };
+  return { renderList, refreshWho: paintWho, count: () => list.length, open: showWin, jamOfUser, join, current, invite };
 };

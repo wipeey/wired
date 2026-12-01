@@ -37,9 +37,10 @@
       /* --pad-l / --pad-r are set by chat.js so the panels stop just before her face */
       padding: 14px var(--pad-r, 20px) 24px var(--pad-l, 20px);
     }
-    .stage .panel { background: rgba(0, 0, 0, 0.95); border-color: #4a3038; }
+    .stage .panel { background: rgba(0, 0, 0, 0.95); border-color: var(--panel-line, #4a3038); }
 
     .log {
+      font-size: var(--chat-fs, 13px);
       flex: 1;
       overflow-y: auto;
       padding: 10px 12px;
@@ -145,7 +146,7 @@
     .wwin .w95btn { min-width: 62px; }
     .w95-rule { border: none; border-top: 1px solid #000; border-bottom: 1px solid #5a4048; margin: 12px 0; }
     .props-head { display: flex; align-items: center; gap: 14px; }
-    .props-pic { width: 52px; height: 52px; display: grid; place-items: center; border: 2px solid; border-color: #000 #5a4048 #5a4048 #000; background: #0a0607; }
+    .props-pic { width: 76px; height: 76px; display: grid; place-items: center; border: 2px solid; border-color: #000 #5a4048 #5a4048 #000; background: #0a0607; }
     .props-head p { margin: 0; }
     .props-name { font-size: 15px; color: #efe6cf; }
     .props-list { display: grid; grid-template-columns: max-content 1fr; gap: 5px 14px; margin: 0; font-size: 12px; }
@@ -258,10 +259,10 @@
     .jam-meta { grid-column: 1; font-size: 10px; color: var(--ash); }
     .jam-go { grid-column: 2; grid-row: 1 / 4; align-self: center; font-size: 12px; }
 
-    /* profile pictures: small and a little pixelated, like an old forum */
-    #users img.av { width: 16px; height: 16px; object-fit: cover; image-rendering: pixelated; border: 1px solid #3a2a30; }
-    .log img.av-msg { width: 16px; height: 16px; object-fit: cover; image-rendering: pixelated; vertical-align: -3px; margin-right: 6px; border: 1px solid #3a2a30; }
-    .props-pic img.av-big { width: 48px; height: 48px; object-fit: cover; image-rendering: pixelated; }
+    /* profile pictures (stored at 256 px: smooth, not pixelated) */
+    #users img.av { width: 20px; height: 20px; object-fit: cover; border: 1px solid #3a2a30; }
+    .log img.av-msg { width: 18px; height: 18px; object-fit: cover; vertical-align: -4px; margin-right: 6px; border: 1px solid #3a2a30; }
+    .props-pic img.av-big { width: 72px; height: 72px; object-fit: cover; }
 
     /* anonymous messages */
     .log .who.anon { color: #9aa3ad; font-style: italic; letter-spacing: 0.06em; text-shadow: 1px 0 rgba(255, 59, 78, 0.35), -1px 0 rgba(59, 227, 255, 0.35); }
@@ -510,6 +511,40 @@
     html.booting .backdrop { clip-path: inset(0 0 100% 0); }
     html.booting .backdrop.paint { animation: paint 1.5s steps(18) forwards; }
     @keyframes paint { to { clip-path: inset(0 0 0 0); } }
+
+    /* the chat's own size (settings): text size is --chat-fs on .log; width is a share of its column */
+    @media (min-width: 761px) { .stage > section.panel { width: calc(var(--chat-w, 100) * 1%); justify-self: end; } }
+
+    /* a message you point at: it lights up, then fades (a jump from a reply, a /find hit, the one you answer, a mention) */
+    .log li.flash { animation: flash 3s ease-out; }
+    @keyframes flash {
+      0%, 55% { background: color-mix(in srgb, var(--pink) 40%, transparent); box-shadow: inset 3px 0 0 var(--pink); }
+      100% { background: transparent; box-shadow: inset 3px 0 0 transparent; }
+    }
+    .log li.found { background: rgba(73, 210, 255, 0.2); box-shadow: inset 3px 0 0 #49d2ff; }
+    .log li.replying { background: color-mix(in srgb, var(--pink) 22%, transparent); box-shadow: inset 3px 0 0 var(--pink); }
+    .log li.mentioned { background: color-mix(in srgb, var(--pink) 11%, transparent); box-shadow: inset 2px 0 0 var(--pink-dim); }
+    .log li[data-id]:hover { background: rgba(255, 255, 255, 0.05); }
+    .log li.replying:hover, .log li.found:hover { filter: brightness(1.15); }
+
+    /* who reacted, written out */
+    .log .react-n { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* the gif box */
+    #send > .gif-pick { position: absolute; right: 8px; bottom: calc(100% + 6px); z-index: 20; width: min(460px, calc(100% - 16px)); box-sizing: border-box; padding: 6px 8px 8px; background: #0a0607; border: 1px solid #4a3038; box-shadow: 6px 6px 0 rgba(0, 0, 0, 0.55); }
+    .gif-pick[hidden] { display: none; }
+    .gif-q { width: 100%; box-sizing: border-box; margin-bottom: 6px; }
+    .gif-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; height: min(300px, 40vh); overflow-y: auto; align-content: start; scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
+    .gif-grid button { padding: 0; height: 92px; overflow: hidden; border: 1px solid #2a1a20; background: #120a0d; }
+    .gif-grid button::before, .gif-grid button::after { content: none; }
+    .gif-grid button:hover, .gif-grid button:focus-visible { border-color: var(--pink); }
+    .gif-grid img { display: block; width: 100%; height: 100%; object-fit: cover; }
+    .gif-grid .gif-msg.limited { color: var(--pink); font-size: 12px; }
+    .gif-grid .gif-msg { grid-column: 1 / -1; padding: 10px 4px; font-size: 11px; color: var(--ash); }
+    .gif-foot { margin-top: 4px; font-size: 9px; letter-spacing: 0.1em; color: var(--ash); }
+
+    /* ":" suggests smileys */
+    #mention li img.smiley { max-height: 22px; max-width: 30px; vertical-align: middle; }
   </style>
 </head>
 <body data-bg="2">
@@ -520,7 +555,7 @@
       document.documentElement.classList.add('booting');
       const startup = new Audio('/media/startup.mp3');
       const v = Math.max(0, Math.min(100, +(localStorage.getItem('wired.vol') ?? (localStorage.getItem('wired.mute') === '1' ? 0 : 70)))) / 100;
-      startup.volume = 0.7 * v;
+      startup.volume = 0.7 * v * Math.max(0, Math.min(100, +(localStorage.getItem('wired.mix.sfx') ?? 100))) / 100;
       document.documentElement.dataset.ambience = 'later'; // the ambience waits for the startup sound
       startup.addEventListener('ended', () => window.WAmbience?.start());
       setTimeout(() => window.WAmbience?.start(), 15000); // in case it never plays
@@ -570,6 +605,7 @@
     </div>
     <div class="me" data-boot="3900">
       <span id="me">--</span>
+      <button class="ib" id="setBtn" title="settings" aria-label="settings"><i class="ico" data-icon="gear"></i></button>
       <button class="ib" id="pwBtn" title="change your password" aria-label="change your password"><i class="ico" data-icon="key"></i></button>
       <a id="adminLink" class="btn" href="/admin" target="_blank" rel="noopener" hidden>admin</a>
       <form method="post" action="/logout"><button>disconnect</button></form>
@@ -584,10 +620,12 @@
       <div id="replyBar" class="reply-bar" hidden></div>
       <form id="send" autocomplete="off" data-boot="5300">
         <div id="smileys" class="smiley-pick" role="dialog" aria-label="smileys" hidden></div>
+        <div id="gifs" class="gif-pick" role="dialog" aria-label="gifs" hidden></div>
         <ul id="mention" role="listbox" aria-label="people" hidden></ul>
         <span class="prompt">&gt;</span>
-        <input id="msg" maxlength="500" role="combobox" aria-controls="mention" aria-autocomplete="list" aria-expanded="false" placeholder="say something to no one in particular" spellcheck="false">
+        <input id="msg" autocapitalize="off" autocorrect="off" maxlength="500" role="combobox" aria-controls="mention" aria-autocomplete="list" aria-expanded="false" placeholder="say something to no one in particular" spellcheck="false">
         <button type="button" class="ib" id="smileBtn" title="smileys" aria-label="smileys" aria-expanded="false"><img class="smiley" src="/static/smileys/hap.gif" alt=""></button>
+        <button type="button" class="ib" id="gifBtn" title="search a gif" aria-label="search a gif" aria-expanded="false">GIF</button>
         <button type="button" class="ib" id="picBtn" title="send a picture (or paste one with ctrl+v)" aria-label="send a picture"><i class="ico" data-icon="photo"></i></button>
         <button>send</button>
       </form>
@@ -648,6 +686,7 @@
   <script src="/static/js/cursed.js"></script>
   <script src="/static/js/sfx.js"></script>
   <script src="/static/js/w95.js"></script>
+  <script src="/static/js/settings.js"></script>
   <script src="/static/js/voice.js"></script>
   <script src="/static/js/call.js"></script>
   <script src="/static/js/ledfont.js"></script>

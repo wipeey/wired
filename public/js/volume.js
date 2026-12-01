@@ -1,5 +1,5 @@
 // WIRED — master volume (0–100), shared by every sound on every page, remembered per browser.
-// WVol.get() → 0..1 · WVol.set(0..100) · WVol.on(fn) · WVol.mount(el) draws [speaker][slider] into el.
+// WVol.get() → 0..1 · WVol.set(0..100) · WVol.mix('ambient'|'sfx') → 0..1 · WVol.setMix(name, 0..100) · WVol.on(fn) · WVol.mount(el) draws [speaker][slider] into el.
 window.WVol = (() => {
   const KEY = 'wired.vol';
   // older versions only had an on/off switch
@@ -7,6 +7,13 @@ window.WVol = (() => {
   let vol = Math.max(0, Math.min(100, +localStorage.getItem(KEY) || 0));
   let before = vol || 70; // what the speaker button restores
   const subs = new Set();
+  // channels under the master: 'ambient' (the background music) and 'sfx' (interface sounds), 0–100, 100 by default
+  const MIX = 'wired.mix.';
+  const mix = n => Math.max(0, Math.min(100, +(localStorage.getItem(MIX + n) ?? 100))) / 100;
+  function setMix(n, v) {
+    localStorage.setItem(MIX + n, String(Math.max(0, Math.min(100, Math.round(+v)))));
+    subs.forEach(fn => fn(vol / 100));
+  }
 
   function set(v) {
     vol = Math.max(0, Math.min(100, Math.round(+v)));
@@ -16,7 +23,7 @@ window.WVol = (() => {
     document.querySelectorAll('.vol').forEach(paint);
   }
   // other tabs follow
-  addEventListener('storage', e => { if (e.key === KEY) set(e.newValue); });
+  addEventListener('storage', e => { if (e.key === KEY) set(e.newValue); else if (e.key?.startsWith(MIX)) subs.forEach(fn => fn(vol / 100)); });
 
   function paint(box) {
     const icon = box.querySelector('.vol-ico');
@@ -38,7 +45,7 @@ window.WVol = (() => {
     paint(el);
   }
 
-  const api = { get: () => vol / 100, set, on: fn => (subs.add(fn), () => subs.delete(fn)), mount };
+  const api = { get: () => vol / 100, set, mix, setMix, on: fn => (subs.add(fn), () => subs.delete(fn)), mount };
   document.addEventListener('DOMContentLoaded', () => document.querySelectorAll('[data-volume]').forEach(mount));
   return api;
 })();

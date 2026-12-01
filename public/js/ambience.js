@@ -14,7 +14,7 @@ window.WAmbience = (() => {
   song.volume = 0;
   let fade = 0, started = false;
 
-  const target = () => Math.min(1, LEVEL * WVol.get());
+  const target = () => Math.min(1, LEVEL * WVol.get() * WVol.mix('ambient'));
   function fadeTo(v, ms = 3000) {
     cancelAnimationFrame(fade);
     const from = song.volume, t0 = performance.now();

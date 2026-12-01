@@ -11,6 +11,8 @@ const session = require('express-session');
 const bcrypt = require('bcryptjs');
 const { Server } = require('socket.io');
 
+// a local .env (git-ignored) may hold secrets such as GIPHY_API_KEY; real environment variables win
+try { process.loadEnvFile(path.join(__dirname, '.env')); } catch {}
 const PORT = process.env.PORT || 3000;
 // HOST=127.0.0.1 when a reverse proxy (Caddy) serves https in front: then port 3000 isn't reachable directly
 const HOST = process.env.HOST || '0.0.0.0';
@@ -94,7 +96,7 @@ const sessionMiddleware = session({
 });
 
 app.use(express.urlencoded({ extended: false }));
-app.use(express.json({ limit: '6mb' })); // room for a compressed picture, or an animated gif
+app.use(express.json({ limit: '16mb' })); // room for a 10 MB picture or gif, as base64
 app.use(sessionMiddleware);
 app.use('/media', express.static(path.join(__dirname, 'assets'), { maxAge: '7d' }));
 app.use('/static', express.static(PUBLIC));
@@ -313,7 +315,7 @@ app.post('/api/motd', requireUser, requireAdmin, (req, res) => {
   res.json(motd);
 });
 
-// ── profile pictures (resized in the browser to 96×96, kept as small files) ──
+// ── profile pictures (resized in the browser to 256×256, kept as small files) ──
 const AVATAR_DIR = path.join(DATA_DIR, 'avatars');
 fs.mkdirSync(AVATAR_DIR, { recursive: true });
 const AV_TYPES = { 'image/png': [0x89, 0x50, 0x4e, 0x47], 'image/webp': [0x52, 0x49, 0x46, 0x46], 'image/jpeg': [0xff, 0xd8, 0xff] };
@@ -324,7 +326,7 @@ app.post('/api/me/avatar', requireUser, (req, res) => {
   const m = String(req.body.image || '').match(/^data:(image\/(?:png|webp|jpeg));base64,([A-Za-z0-9+/=]+)$/);
   if (!m) return res.status(400).json({ error: 'not a picture' });
   const buf = Buffer.from(m[2], 'base64');
-  if (buf.length > 200_000) return res.status(400).json({ error: 'picture too heavy' });
+  if (buf.length > 400_000) return res.status(400).json({ error: 'picture too heavy' });
   if (!AV_TYPES[m[1]].every((b, i) => buf[i] === b)) return res.status(400).json({ error: 'not a picture' });
   fs.writeFileSync(avatarFile(name), buf);
   users[name].av = { v: Date.now(), type: m[1] };
@@ -350,9 +352,9 @@ app.get('/avatars/:name', requireUser, (req, res) => {
 // ── pictures in the chat: compressed in the browser, capped here so the disk never fills ──
 const UP_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UP_DIR, { recursive: true });
-const UP_MAX_BYTES = 1_200_000;     // one picture
-const UP_MAX_GIF = 4_000_000;       // an animated gif can't be recompressed without losing its motion
-const UP_TOTAL_BYTES = 150_000_000; // all of them together
+const UP_MAX_BYTES = 10_000_000;    // one picture
+const UP_MAX_GIF = 10_000_000;      // an animated gif can't be recompressed without losing its motion
+const UP_TOTAL_BYTES = 600_000_000; // all of them together (oldest go first)
 const UP_TOTAL_FILES = 300;
 const UP_TYPES = { 'image/webp': 'webp', 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif' };
 const UP_MAGIC = { webp: [0x52, 0x49, 0x46, 0x46], png: [0x89, 0x50, 0x4e, 0x47], jpg: [0xff, 0xd8, 0xff], gif: [0x47, 0x49, 0x46, 0x38] };
@@ -382,7 +384,7 @@ app.post('/api/upload', requireUser, (req, res) => {
   const ext = UP_TYPES[m[1]];
   const buf = Buffer.from(m[2], 'base64');
   if (ext === 'gif' ? buf.length > UP_MAX_GIF : buf.length > UP_MAX_BYTES)
-    return res.status(413).json({ error: ext === 'gif' ? 'gif too heavy (4 MB max)' : 'picture too heavy (1.2 MB max)' });
+    return res.status(413).json({ error: ext === 'gif' ? 'gif too heavy (10 MB max)' : 'picture too heavy (10 MB max)' });
   if (!UP_MAGIC[ext].every((b, i) => buf[i] === b)) return res.status(400).json({ error: 'not a picture' });
   const id = crypto.randomUUID();
   fs.writeFileSync(path.join(UP_DIR, `${id}.${ext}`), buf);
@@ -400,6 +402,61 @@ app.get('/uploads/:id', requireUser, (req, res) => {
     .set('Content-Security-Policy', "default-src 'none'; sandbox");
   res.sendFile(path.join(UP_DIR, f));
 });
+// ── gifs: searched on giphy for the chat's GIF box. Giphy wants an api key (free, from developers.giphy.com):
+// set GIPHY_API_KEY. Only ids travel to the browser; the thumbnails come through here too, so giphy never
+// sees who is browsing, and the link a gif is sent as is built from its id.
+const gifCache = new Map();  // search → { at, gifs }
+const lastGif = new Map();   // name → time
+const gifThumbs = new Map(); // id → { type, buf }
+const GIF_ID = /^[A-Za-z0-9]{5,40}$/;
+let giphyPausedUntil = 0; // set when giphy says the key has used up its requests (the free key allows ~100 an hour)
+app.get('/api/gifs', requireUser, async (req, res) => {
+  const key = process.env.GIPHY_API_KEY;
+  if (!key) return res.status(503).json({ error: 'gif search is not set up: the server needs a GIPHY_API_KEY' });
+  const name = req.session.user;
+  if (Date.now() - (lastGif.get(name) || 0) < 500) return res.status(429).json({ error: 'one search at a time', wait: true });
+  lastGif.set(name, Date.now());
+  const q = String(req.query.q || '').trim().slice(0, 60).toLowerCase();
+  const hit = gifCache.get(q);
+  if (hit && Date.now() - hit.at < 10 * 60 * 1000) return res.json({ gifs: hit.gifs });
+  const limited = () => res.status(429).json({ error: `giphy rate limit reached — try again in ${Math.max(1, Math.ceil((giphyPausedUntil - Date.now()) / 60000))} min`, limited: true });
+  if (Date.now() < giphyPausedUntil) return limited();
+  try {
+    const p = new URLSearchParams({ api_key: key, limit: '24', rating: 'pg-13', bundle: 'messaging_non_clips' });
+    if (q) p.set('q', q);
+    const r = await fetch(`https://api.giphy.com/v1/gifs/${q ? 'search' : 'trending'}?${p}`, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(8000) });
+    if (r.status === 429) { giphyPausedUntil = Date.now() + 5 * 60 * 1000; console.warn('[gifs] giphy rate limit reached'); return limited(); }
+    if (!r.ok) throw new Error(`giphy answered ${r.status}`);
+    const d = await r.json();
+    const gifs = (d.data || []).filter(g => GIF_ID.test(g.id || '')).map(g => ({ id: g.id, alt: String(g.title || '').slice(0, 120) }));
+    gifCache.set(q, { at: Date.now(), gifs });
+    if (gifCache.size > 100) gifCache.delete(gifCache.keys().next().value);
+    res.json({ gifs });
+  } catch (e) {
+    console.warn('[gifs]', e.message);
+    res.status(502).json({ error: 'giphy did not answer' });
+  }
+});
+app.get('/api/gif-thumb', requireUser, async (req, res) => {
+  const id = String(req.query.id || '');
+  if (!GIF_ID.test(id)) return res.status(400).end();
+  try {
+    let t = gifThumbs.get(id);
+    if (!t) {
+      const r = await fetch(`https://i.giphy.com/media/${id}/200w.webp`, { headers: { 'user-agent': UA }, redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const type = String(r.headers.get('content-type') || '').split(';')[0];
+      if (!r.ok || !/^image\/(webp|gif)$/.test(type) || +r.headers.get('content-length') > 3_000_000) return res.status(502).end();
+      t = { type, buf: Buffer.from(await r.arrayBuffer()) };
+      if (t.buf.length > 3_000_000) return res.status(502).end();
+      gifThumbs.set(id, t);
+      if (gifThumbs.size > 300) gifThumbs.delete(gifThumbs.keys().next().value);
+    }
+    res.set('Content-Type', t.type).set('Cache-Control', 'private, max-age=86400').set('X-Content-Type-Options', 'nosniff').send(t.buf);
+  } catch {
+    res.status(502).end();
+  }
+});
+
 // a picture may only be posted by whoever uploaded it
 const myUpload = (id, name) => (typeof id === 'string' && uploads.get(id)?.by === name ? id : null);
 
@@ -408,7 +465,7 @@ const myUpload = (id, name) => (typeof id === 'string' && uploads.get(id)?.by ==
 // The fetch is boxed in: public addresses only (checked on the address actually connected to, so DNS tricks
 // can't reach the server's own network or the cloud metadata), ports 80/443, png/jpeg/gif/webp checked on
 // their bytes (never svg: it can carry scripts), a size cap, a deadline, a few redirects, sane dimensions.
-const LINK_MAX_BYTES = 6_000_000;
+const LINK_MAX_BYTES = 10_000_000;
 const LINK_MAX_SIDE = 10_000, LINK_MAX_PIXELS = 50_000_000; // a tiny file can still decode to gigabytes
 const LINK_TRIES = 2;                                        // urls looked at per message
 // two lists: node checks an ipv4 address against ipv6 rules too (as ::ffff:a.b.c.d), so one list would let
@@ -739,7 +796,7 @@ const JAM_LIST_MAX = 100; // tracks taken from one album / playlist link
 const jams = new Map();   // jamId → { id, name, host, mode: 'host'|'all', sockets: Map(socketId → name), queue, current, startedAt, paused, pausedAt }
 const jamOf = new Map();  // socketId → jamId
 
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) WIRED-jam';
+const UA = 'Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0'; // bandcamp sends anything that looks like a bot round in circles
 const unent = t => t.replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/&#0?39;|&#x27;|&apos;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16)));
 async function getJSON(url) {
@@ -748,9 +805,22 @@ async function getJSON(url) {
   return r.json();
 }
 async function getText(url, headers = {}, max = 800_000) {
-  const r = await fetch(url, { headers: { 'user-agent': UA, 'accept-language': 'en', ...headers }, signal: AbortSignal.timeout(10000) });
-  if (!r.ok) throw new Error(`the link answered ${r.status}`);
-  return (await r.text()).slice(0, max);
+  // redirects are followed by hand with a little cookie jar: bandcamp answers a first visit with "301 to the
+  // same address + a cookie", and a fetch that forgets cookies loops on it until it gives up
+  const jar = new Map();
+  if (headers.cookie) for (const c of String(headers.cookie).split(/;\s*/)) { const i = c.indexOf('='); if (i > 0) jar.set(c.slice(0, i), c.slice(i + 1)); }
+  let u = url;
+  for (let hop = 0; hop < 8; hop++) {
+    const r = await fetch(u, {
+      headers: { 'user-agent': UA, 'accept-language': 'en', ...headers, cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ') },
+      redirect: 'manual', signal: AbortSignal.timeout(10000),
+    });
+    for (const c of r.headers.getSetCookie?.() || []) { const [kv] = c.split(';'); const i = kv.indexOf('='); if (i > 0) jar.set(kv.slice(0, i).trim(), kv.slice(i + 1)); }
+    if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { u = new URL(r.headers.get('location'), u).href; continue; }
+    if (!r.ok) throw new Error(`the link answered ${r.status}`);
+    return (await r.text()).slice(0, max);
+  }
+  throw new Error('the link redirects too many times');
 }
 // find every object under `key` anywhere in a parsed json tree
 function findAll(o, key, out = []) {

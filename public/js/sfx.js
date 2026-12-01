@@ -21,14 +21,37 @@
     sounds[k] = a;
   }
   const GAIN = 0.6;
-  const level = () => GAIN * WVol.get();
+  const level = () => GAIN * WVol.get() * WVol.mix('sfx');
   // a ringing loop follows the slider live
   WVol.on(() => LOOPS.forEach(n => (sounds[n].volume = level())));
 
+  // the hang-up: three short falling beeps of a phone put down, made here (no file)
+  let ctx = null;
+  function hangup() {
+    const v = level();
+    if (!v) return;
+    ctx ||= new (window.AudioContext || window.webkitAudioContext)();
+    ctx.resume?.();
+    const t0 = ctx.currentTime + 0.02;
+    [[520, 0], [440, 0.16], [350, 0.32]].forEach(([f, at]) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'square';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0, t0 + at);
+      g.gain.linearRampToValueAtTime(0.16 * v, t0 + at + 0.01);
+      g.gain.setValueAtTime(0.16 * v, t0 + at + 0.09);
+      g.gain.linearRampToValueAtTime(0, t0 + at + 0.12);
+      o.connect(g).connect(ctx.destination);
+      o.start(t0 + at);
+      o.stop(t0 + at + 0.14);
+    });
+  }
+
   window.WSfx = {
     play(name) {
+      if (name === 'hangup') return hangup();
       const a = sounds[name];
-      if (!a || !WVol.get()) return;
+      if (!a || !level()) return;
       a.volume = level();
       a.currentTime = 0;
       a.play().catch(() => {});

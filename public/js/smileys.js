@@ -28,7 +28,6 @@ window.SMILEYS = {
   "hapoelparty": "hapoelparty.gif",
   "honte": "honte.gif",
   "hum": "hum.gif",
-  "langue": "langue.gif",
   "langue2": "langue2.gif",
   "loveyou": "loveyou.gif",
   "mac": "mac.gif",

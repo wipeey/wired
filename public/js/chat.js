@@ -176,6 +176,24 @@
 
   // ── rendering ──
   const log = $('log');
+  stickToBottom(log);
+
+  // ── sticking to the bottom: at the bottom, a conversation stays there whatever grows after
+  // (a smiley or a picture loading, a link card arriving, the "new" line, the reply bar shrinking the box);
+  // scrolled up to reread, it's left alone until you come back down (or send something) ──
+  function stickToBottom(ul) {
+    ul.stuck = true;
+    const follow = () => {
+      if (!ul.stuck) return;
+      ul.scrollTop = ul.scrollHeight;
+      requestAnimationFrame(() => { if (ul.stuck) ul.scrollTop = ul.scrollHeight; }); // once the new line has its real height
+    };
+    // only someone well above the bottom (≈ 6 lines) is left alone to read
+    ul.addEventListener('scroll', () => { ul.stuck = ul.scrollHeight - ul.scrollTop - ul.clientHeight < 150; }, { passive: true });
+    ul.addEventListener('load', follow, true);                                    // images inside it, as they finish
+    new MutationObserver(follow).observe(ul, { childList: true, subtree: true }); // lines, cards, reactions, markers
+    new ResizeObserver(follow).observe(ul);                                       // the box itself changing size
+  }
   const hhmmss = t => new Date(t).toTimeString().slice(0, 8);
   const span = (cls, text) => Object.assign(document.createElement('span'), { className: cls, textContent: text });
 
@@ -194,6 +212,17 @@
     if (!src) return null;
     return Object.assign(new Image(), { className: cls, src, alt: '', decoding: 'async' });
   }
+
+  // for the jam and call windows: a picture (or a little monitor where there is none) at its own size
+  window.WAvatar = {
+    el(name, cls = '') {
+      const img = avatarImg(name, `pfp ${cls}`.trim());
+      if (img) return img;
+      const none = span(`pfp pfp-none ${cls}`.trim(), '');
+      none.append(WIcon.make('monitor'));
+      return none;
+    },
+  };
 
   // split a message into plain text and @mentions of real accounts ("@lain." → lain)
   const AT = /@([A-Za-z0-9_.-]+)/g;
@@ -238,10 +267,12 @@
   function smileyfy(text) {
     const out = [];
     let last = 0;
-    for (const m of text.matchAll(/:([a-z0-9]+):/g)) {
-      if (!Object.hasOwn(SMILEYS, m[1])) continue;
+    // any case: a phone capitalises ":langue:" into ":Langue:" at the start of a message
+    for (const m of text.matchAll(/:([a-z0-9]+):/gi)) {
+      const name = m[1].toLowerCase();
+      if (!Object.hasOwn(SMILEYS, name)) continue;
       if (m.index > last) out.push(text.slice(last, m.index));
-      out.push(smileyImg(m[1]));
+      out.push(smileyImg(name));
       last = m.index + m[0].length;
     }
     if (last < text.length) out.push(text.slice(last));
@@ -249,7 +280,6 @@
   }
 
   function render(m, log) {
-    const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
     const li = document.createElement('li');
     if (m.id) li.dataset.id = m.id;
     li.dataset.at = m.at;
@@ -257,6 +287,7 @@
     time.textContent = `[${hhmmss(m.at)}] `;
     li.append(time);
     if (m.from === me.username || m.mine) li.classList.add('mine');
+    else if (log === $('log') && mentionsMe(m.text || '')) li.classList.add('mentioned');
     // what it answers: one grey line above it, a click away from the original
     if (m.reply) {
       const q = span('quote', '');
@@ -317,7 +348,7 @@
     } else {
       li.append(...lead, '<', who, ...real, '> ', body);
     }
-    if (m.img) li.append(picture(m.img, log, nearBottom || m.from === me.username));
+    if (m.img) li.append(picture(m.img, log));
     if (m.preview) li.append(previewCard(m.preview));
     paintReactions(li, m.reactions);
     // on hover: answer it, or react to it with a smiley
@@ -344,16 +375,20 @@
     }
     log.append(li);
     while (log.children.length > 300) log.firstChild.remove();
-    if (nearBottom || m.from === me.username) log.scrollTop = log.scrollHeight;
+    if (m.from === me.username || m.mine) log.stuck = true; // you just spoke: back to the bottom
+    if (log.stuck) {
+      log.scrollTop = log.scrollHeight;
+      requestAnimationFrame(() => { if (log.stuck) log.scrollTop = log.scrollHeight; });
+    }
   }
 
   // a picture: a thumbnail under the text, full size on click (an upload, or a link the server fetched)
-  function picture(id, log, stick) {
+  function picture(id, log) {
     const wrap = span('pic-wrap', '');
     const src = `/uploads/${encodeURIComponent(id)}`;
     const im = Object.assign(new Image(), { className: 'pic', src, alt: 'a picture', loading: 'lazy', decoding: 'async' });
     im.addEventListener('click', () => openPic(src));
-    im.addEventListener('load', () => { if (stick) log.scrollTop = log.scrollHeight; });
+    im.addEventListener('load', () => { if (log.stuck) log.scrollTop = log.scrollHeight; });
     im.addEventListener('error', () => im.replaceWith(span('pic-gone', '[the picture has faded from the wired]')));
     wrap.append(im);
     return wrap;
@@ -384,7 +419,9 @@
     for (const [s, who] of list) {
       const b = Object.assign(document.createElement('button'), { type: 'button', className: 'react' + (who.includes(me.username) ? ' mine' : '') });
       b.title = `:${s}: — ${who.join(', ')}`;
-      b.append(smileyImg(s), span('react-n', String(who.length)));
+      // who, written out (you as "you"); a long list is cut short, the tooltip has everyone
+      const names = who.map(n => (n === me.username ? 'you' : n));
+      b.append(smileyImg(s), span('react-n', names.length > 3 ? `${names.slice(0, 3).join(', ')} +${names.length - 3}` : names.join(', ')));
       b.addEventListener('click', () => socket.emit('react', { id: li.dataset.id, s }));
       row.append(b);
     }
@@ -436,6 +473,7 @@
       ul.hidden = true;
       ul.setAttribute('aria-live', 'polite');
       $('send').before(ul);
+      stickToBottom(ul);
       v = { ul, unread: 0, open: false };
       views.set(key, v);
     }
@@ -449,6 +487,7 @@
     for (const [k, other] of views) other.ul.hidden = k !== key;
     v.unread = 0;
     v.open = true;
+    v.ul.stuck = true;
     v.ul.scrollTop = v.ul.scrollHeight;
     paintTabs();
     updatePlaceholder();
@@ -680,9 +719,13 @@
       li.id = `mention-${i}`;
       li.setAttribute('role', 'option');
       li.setAttribute('aria-selected', String(i === sel));
-      if (u.role === 'admin') li.classList.add('admin');
-      if (!u.online) li.classList.add('offline');
-      li.append(u.role === 'admin' ? span('ad', '◈') : WIcon.make('monitor'), span('', u.name), span('st', u.online ? 'here' : 'absent'));
+      if (u.smiley) {
+        li.append(smileyImg(u.smiley), span('', `:${u.smiley}:`));
+      } else {
+        if (u.role === 'admin') li.classList.add('admin');
+        if (!u.online) li.classList.add('offline');
+        li.append(u.role === 'admin' ? span('ad', '◈') : WIcon.make('monitor'), span('', u.name), span('st', u.online ? 'here' : 'absent'));
+      }
       li.addEventListener('mousedown', e => { e.preventDefault(); accept(i); });
       li.addEventListener('mousemove', () => { if (sel !== i) { sel = i; drawMenu(); } });
       return li;
@@ -693,7 +736,19 @@
   }
   function updateMenu() {
     const pos = input.selectionStart;
-    const m = input.value.slice(0, pos).match(/(^|\s)@([A-Za-z0-9_.-]*)$/);
+    const before = input.value.slice(0, pos);
+    // ":" and at least two letters → the smileys whose name starts so (":ri" → :rire: :rire2:)
+    const sm = before.match(/(^|\s):([a-z0-9]{2,})$/i);
+    if (sm) {
+      const q = sm[2].toLowerCase();
+      const all = Object.keys(SMILEYS);
+      items = [...all.filter(n => n.startsWith(q)), ...all.filter(n => !n.startsWith(q) && n.includes(q))].slice(0, 8).map(n => ({ smiley: n }));
+      if (!items.length) return closeMenu();
+      range = [pos - sm[2].length - 1, pos];
+      sel = Math.min(sel, items.length - 1);
+      return drawMenu();
+    }
+    const m = before.match(/(^|\s)@([A-Za-z0-9_.-]*)$/);
     if (!m) return closeMenu();
     const q = m[2].toLowerCase();
     const here = new Set(online.map(u => u.name));
@@ -711,8 +766,9 @@
     const u = items[i];
     if (!u) return;
     const v = input.value;
-    input.value = `${v.slice(0, range[0])}@${u.name} ${v.slice(range[1])}`;
-    const caret = range[0] + u.name.length + 2;
+    const text = u.smiley ? `:${u.smiley}:` : `@${u.name}`;
+    input.value = `${v.slice(0, range[0])}${text} ${v.slice(range[1])}`;
+    const caret = range[0] + text.length + 1;
     input.setSelectionRange(caret, caret);
     closeMenu();
     input.focus();
@@ -760,7 +816,7 @@
   const maint = (() => {
     const box = $('maint');
     let music = null, shown = false, timer = 0, fader = 0;
-    const level = () => WVol.get() * 0.5;
+    const level = () => WVol.get() * WVol.mix('ambient') * 0.5;
     function fade(to, ms, done) {
       cancelAnimationFrame(fader);
       const from = music.volume, t0 = performance.now();
@@ -823,12 +879,8 @@
   socket.on('msg:extra', ({ id, img, link, preview } = {}) => {
     if (typeof id !== 'string') return;
     for (const li of document.querySelectorAll(`.log li[data-id="${CSS.escape(id)}"]`)) {
-      const log = li.parentElement;
-      const stick = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
-      if (preview && typeof preview === 'object' && !li.querySelector('.preview')) {
-        addBlock(li, previewCard(preview));
-        if (stick) log.scrollTop = log.scrollHeight;
-      }
+      const log = li.parentElement; // sticking to the bottom (if you're there) is stickToBottom's job
+      if (preview && typeof preview === 'object' && !li.querySelector('.preview')) addBlock(li, previewCard(preview));
       if (typeof img !== 'string' || li.querySelector('.pic-wrap')) continue;
       // the link that turned out to be this picture goes (the picture opens in full on click)
       li.querySelectorAll('a.link').forEach(a => {
@@ -837,7 +889,7 @@
         if (next?.nodeType === 3 && (!prev || (prev.nodeType === 3 && prev.data.endsWith(' ')))) next.data = next.data.replace(/^ +/, '');
         a.remove();
       });
-      const pic = picture(img, log, stick);
+      const pic = picture(img, log);
       const pv = li.querySelector(':scope > .preview');
       pv ? pv.before(pic) : addBlock(li, pic);
     }
@@ -860,6 +912,8 @@
   socket.on('roster', list => {
     roster = list;
     paintUsers();
+    window.__jam?.refreshWho();
+    calls?.refresh();
   });
   socket.on('message', m => {
     clearTyper(PUBLIC, m.from);
@@ -882,22 +936,26 @@
   const calls = initCalls(socket, () => online);
   window.__jam = initJam(socket, me, { onList: () => paintUsers() });
 
-  // ── pictures: shrunk here (1600 px max, webp), sent, then posted with the line's text as a caption ──
+  // ── pictures: up to 10 MB (a bigger one is shrunk here, as webp), sent, then posted with the line's text as a caption ──
+  const MAX_PIC = 10_000_000;
   async function shrink(file) {
+    const asIs = () => new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file); });
     if (file.type === 'image/gif') {
       // a gif keeps its animation: sent as it is (flattening it would freeze it)
-      if (file.size > 4_000_000) throw new Error('gif too heavy');
-      return new Promise((ok, ko) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = ko; r.readAsDataURL(file); });
+      if (file.size > MAX_PIC) throw new Error('gif too heavy');
+      return asIs();
     }
+    // a picture that already fits is sent untouched (no quality lost)
+    if (/^image\/(png|jpeg|webp)$/.test(file.type) && file.size <= MAX_PIC) return asIs();
     const bmp = await createImageBitmap(file);
-    for (const max of [1600, 1200, 900]) {
+    for (const max of [3200, 2400, 1600, 1200, 900]) {
       const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
       const cv = Object.assign(document.createElement('canvas'), { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
       cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height);
       for (const q of [0.82, 0.7, 0.58]) {
         let d = cv.toDataURL('image/webp', q);
         if (!d.startsWith('data:image/webp')) d = cv.toDataURL('image/jpeg', q);
-        if (d.length * 0.75 < 1_100_000) return d;
+        if (d.length * 0.75 < MAX_PIC) return d;
       }
     }
     throw new Error('picture too heavy');
@@ -918,7 +976,7 @@
       else socket.emit('dm:send', { to: peerOf(active), text: caption, img: d.id, reply });
       flashStatus('picture sent');
     } catch (e) {
-      flashStatus(e.message === 'gif too heavy' ? 'that gif is too heavy (4 MB max)' : e.message === 'picture too heavy' ? 'that picture is too heavy' : 'that file could not be read');
+      flashStatus(e.message === 'gif too heavy' ? 'that gif is too heavy (10 MB max)' : e.message === 'picture too heavy' ? 'that picture is too heavy' : 'that file could not be read');
     }
   }
   function openPic(src) {
@@ -1005,6 +1063,57 @@
     return { open, close };
   })();
 
+  // ── the gif box: "GIF" in the message bar. Searches giphy (through the server), a click sends the gif's link ──
+  const gifs = (() => {
+    const box = $('gifs');
+    const q = Object.assign(document.createElement('input'), { className: 'gif-q', type: 'search', placeholder: 'search giphy…', maxLength: 60, spellcheck: false });
+    const grid = document.createElement('div');
+    grid.className = 'gif-grid';
+    const foot = span('gif-foot', 'via giphy · a click sends the link');
+    box.append(q, grid, foot);
+    let timer = 0, seq = 0;
+    const note = t => grid.replaceChildren(span('gif-msg', t));
+    async function search() {
+      const mine = ++seq;
+      note('searching…');
+      try {
+        const r = await fetch(`/api/gifs?q=${encodeURIComponent(q.value.trim())}`);
+        const d = await r.json().catch(() => ({}));
+        if (mine !== seq) return;
+        if (d.wait) return setTimeout(search, 600); // my own one-search-at-a-time throttle: just try again
+        if (!r.ok) { note(d.error || 'giphy did not answer'); return grid.firstChild.classList.toggle('limited', !!d.limited); }
+        if (!d.gifs.length) return note('nothing found');
+        grid.replaceChildren(...d.gifs.map(g => {
+          const b = Object.assign(document.createElement('button'), { type: 'button', title: g.alt || 'send this gif' });
+          b.append(Object.assign(new Image(), { src: `/api/gif-thumb?id=${encodeURIComponent(g.id)}`, alt: g.alt || 'gif', loading: 'lazy', decoding: 'async' }));
+          b.addEventListener('click', () => { say(`https://i.giphy.com/${g.id}.gif`); close(); });
+          return b;
+        }));
+      } catch {
+        if (mine === seq) note('giphy did not answer');
+      }
+    }
+    q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 350); });
+    q.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); search(); } });
+    function open() {
+      picker.close();
+      box.hidden = false;
+      $('gifBtn').setAttribute('aria-expanded', 'true');
+      if (!grid.children.length) search(); // the first time: what is popular
+      q.focus();
+    }
+    function close() {
+      box.hidden = true;
+      $('gifBtn').setAttribute('aria-expanded', 'false');
+      $('msg').focus();
+    }
+    $('gifBtn').addEventListener('click', () => (box.hidden ? open() : close()));
+    $('smileBtn').addEventListener('click', () => { if (!box.hidden) close(); });
+    addEventListener('keydown', e => { if (e.key === 'Escape' && !box.hidden) close(); });
+    addEventListener('pointerdown', e => { if (!box.hidden && !box.contains(e.target) && !e.target.closest('#gifBtn')) close(); });
+    return { open, close };
+  })();
+
   // a click anywhere in the chat panel puts you back on the prompt — but never one meant for something
   // (a link, a name, a button, a picture) and never one that just ended a text selection
   document.querySelector('.stage > .panel').addEventListener('click', e => {
@@ -1034,6 +1143,8 @@
     const key = [...views].find(([, v]) => v.ul === ul)?.[0] ?? PUBLIC;
     if (key !== active) switchTo(key);
     replyTo = { id: m.id, key };
+    document.querySelectorAll('.log li.replying').forEach(l => l.classList.remove('replying'));
+    views.get(key)?.ul.querySelector(`li[data-id="${CSS.escape(m.id)}"]`)?.classList.add('replying');
     const bar = $('replyBar');
     bar.replaceChildren(span('rb-lead', '↳ replying to '), span('quote-who', m.anon ? 'Anonymous' : m.from), ' ',
       span('rb-text', [...(m.text || (m.img ? '[picture]' : ''))].slice(0, 80).join('')));
@@ -1043,7 +1154,11 @@
     bar.hidden = false;
     $('msg').focus();
   }
-  function clearReply() { replyTo = null; $('replyBar').hidden = true; }
+  function clearReply() {
+    replyTo = null;
+    $('replyBar').hidden = true;
+    document.querySelectorAll('.log li.replying').forEach(l => l.classList.remove('replying'));
+  }
   function takeReply() {
     const id = replyTo && replyTo.key === active ? replyTo.id : undefined;
     clearReply();
@@ -1301,7 +1416,7 @@
     WWin.open({ id: 'props', title: `properties — ${p.name}`, body, buttons, width: 360 });
   }
 
-  // choose a picture → cropped square, shrunk to 96×96 here, then sent
+  // choose a picture → cropped square, shrunk to 256×256 here, then sent
   function pickAvatar(done) {
     const input = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*' });
     input.addEventListener('change', async () => {
@@ -1309,10 +1424,12 @@
       if (!file) return;
       try {
         const bmp = await createImageBitmap(file);
-        const S = 96, side = Math.min(bmp.width, bmp.height);
+        const S = Math.min(256, Math.min(bmp.width, bmp.height)), side = Math.min(bmp.width, bmp.height);
         const cv = Object.assign(document.createElement('canvas'), { width: S, height: S });
-        cv.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, S, S);
-        let image = cv.toDataURL('image/webp', 0.86);
+        const g = cv.getContext('2d');
+        g.imageSmoothingQuality = 'high';
+        g.drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, S, S);
+        let image = cv.toDataURL('image/webp', 0.9);
         if (!image.startsWith('data:image/webp')) image = cv.toDataURL('image/png');
         const r = await fetch('/api/me/avatar', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ image }) });
         const d = await r.json().catch(() => ({}));
@@ -1366,7 +1483,7 @@
     }
     body.append(dl, el('hr', 'w95-rule'));
     const tips = el('ul', 'help-tips');
-    for (const t of ['@ + Tab completes a name', 'click a name to see its properties', '// sends a message that starts with /'])
+    for (const t of ['@ + Tab completes a name', ': and a few letters suggests a smiley', 'GIF searches giphy and sends the link', 'click a name to see its properties', '// sends a message that starts with /'])
       tips.append(el('li', '', t));
     body.append(tips);
     WWin.open({ id: 'help', title: 'wired help', body, buttons: [{ label: 'OK', fn: w => w.close(), primary: true }], width: 460 });
@@ -1399,6 +1516,7 @@
     body.addEventListener('submit', e => { e.preventDefault(); submit(w); });
   }
   $('pwBtn').addEventListener('click', openPassword);
+  $('setBtn').addEventListener('click', () => WSettings.open());
   paintTabs();
   $('msg').focus();
 })();

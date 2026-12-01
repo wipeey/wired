@@ -540,3 +540,36 @@ body.has-taskbar #toasts { bottom: 44px; }
 .toast-body { padding: 9px 10px 6px; font-size: 12px; color: var(--bone); line-height: 1.5; overflow-wrap: anywhere; }
 .toast-actions { display: flex; justify-content: flex-end; gap: 6px; padding: 0 8px 8px; }
 .toast-actions .w95btn { min-width: 0; padding: 2px 12px; }
+
+/* ── colour themes (settings): the palette variables, everything else follows ── */
+html[data-theme="navi"]     { --pink: #49d2ff; --pink-dim: #2a6f8a; --bone: #bcd3dc; --ash: #5f7078; --line: #1f3540; --panel-line: #24566a; --panel: rgba(0, 5, 9, 0.82); }
+html[data-theme="phosphor"] { --pink: #5dff8a; --pink-dim: #2d8a4a; --bone: #b9e6c4; --ash: #5d7a66; --line: #1c3524; --panel-line: #25623a; --panel: rgba(0, 8, 2, 0.82); }
+html[data-theme="amber"]    { --pink: #ffb000; --pink-dim: #8a5f00; --bone: #e6d3a3; --ash: #7a6a4a; --line: #3a2c10; --panel-line: #6a4d12; --panel: rgba(9, 5, 0, 0.82); }
+html[data-theme="violet"]   { --pink: #b69cff; --pink-dim: #5b4a99; --bone: #d0c8ea; --ash: #6b6580; --line: #2a2540; --panel-line: #43387a; --panel: rgba(4, 2, 10, 0.82); }
+html[data-theme="mono"]     { --pink: #e8e8e8; --pink-dim: #777; --bone: #cfcfcf; --ash: #777; --line: #333; --panel-line: #555; --panel: rgba(0, 0, 0, 0.82); }
+
+/* ── the settings window ── */
+.set { display: grid; gap: 8px; font-size: 12px; }
+.set-h { margin: 6px 0 0; padding-bottom: 2px; font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--pink); border-bottom: 1px solid var(--line); }
+.set-h:first-child { margin-top: 0; }
+.set-row { display: grid; grid-template-columns: 82px minmax(0, 1fr) 44px; gap: 8px; align-items: center; }
+.set-val { text-align: right; font-size: 10px; color: var(--ash); }
+.set-n { margin: 0; }
+.set-themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.set-theme { display: flex; align-items: center; gap: 6px; padding: 3px 6px; color: var(--bone); background: #1a1215; border: 2px solid; border-color: #5a4048 #000 #000 #5a4048; }
+.set-theme::before, .set-theme::after { content: none; }
+.set-theme[aria-pressed="true"] { border-color: #000 #5a4048 #5a4048 #000; color: var(--pink); }
+.set-sw { width: 10px; height: 10px; border: 1px solid #000; flex: none; }
+
+/* ── profile pictures in jams and calls ── */
+.pfp { display: block; width: 36px; height: 36px; object-fit: cover; background: #0a0607; border: 1px solid #3a2a30; }
+.pfp-none { display: grid; place-items: center; }
+.jam-people { display: flex; flex-wrap: wrap; gap: 8px 6px; max-height: 150px; overflow-y: auto; margin: 2px 0; }
+.jam-p { display: grid; justify-items: center; align-content: start; gap: 2px; width: 56px; font-size: 10px; color: var(--bone); }
+.jam-p .nm { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.jam-p.me .nm { color: var(--pink); }
+.jam-p.host .pfp { border-color: var(--pink); }
+.jam-p.host .nm::before { content: "♪ "; color: var(--pink); }
+.cp-name { display: flex; align-items: center; gap: 6px; }
+.cp-name .pfp { width: 28px; height: 28px; flex: none; }
+.cp-name .nm { overflow: hidden; text-overflow: ellipsis; }
